@@ -24,6 +24,10 @@
   and Floorp switch to a new, empty profile when those folders appear. All of this was checked by running each
   browser.
 * macOS: installed and used by hand in Zen 1.24.3b; the sidebar chat works.
+* Releases: pushing a version tag runs every test, has addons.mozilla.org sign the add-on (unlisted, free) and
+  publishes a GitHub release with the signed `.xpi`, which installs in regular Firefox too. The add-on now has an
+  `update_url`, so copies installed from a release update themselves. `tools/release.py bump X.Y.Z` keeps the
+  version numbers in step. See `docs/RELEASING.md`.
 
 ## 0.0.1 (2026-12-07)
 

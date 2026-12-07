@@ -117,6 +117,11 @@ The installer only touches your user account (no admin rights) and is safe to ru
 
 ### 3. Allow unsigned add-ons
 
+> [!TIP]
+> If the [latest release](https://github.com/vwillcox/ffclaude/releases/latest) has a **signed**
+> `ffclaude-<version>.xpi`, skip this step and open that file in step 4 instead. A signed copy installs in regular
+> Firefox too, and updates itself.
+
 Open `about:config` in the browser, accept the warning, search for `xpinstall.signatures.required` and set it to
 **`false`**. Zen, Firefox Developer Edition, Nightly, ESR, LibreWolf, Floorp and Waterfox respect this setting;
 regular Firefox ignores it ([why, and what else you can do](#the-add-on-isnt-signed)).
@@ -396,6 +401,8 @@ host, `ffclaude_e2e_<pid>`, in `~/Library/Application Support/Mozilla` and remov
 
 GitHub Actions runs the unit tests on Linux, macOS and Windows (Python 3.9 and 3.13), and runs the end-to-end test
 on Linux against the latest Zen, Firefox, Firefox ESR and Firefox Developer Edition.
+
+Releases (version bumps, Mozilla signing, GitHub releases) are automated: see [docs/RELEASING.md](docs/RELEASING.md).
 
 Issues and pull requests are welcome. For bigger changes, please open an issue first.
 

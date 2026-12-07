@@ -53,6 +53,7 @@ PREFS = {
     "datareporting.policy.dataSubmissionEnabled": False,
     "toolkit.telemetry.reporting.enabled": False,
     "app.update.enabled": False,
+    "extensions.update.enabled": False,  # the add-on's update_url points at GitHub; keep tests offline
     "browser.tabs.warnOnClose": False,
     "zen.welcome-screen.seen": True,
 }

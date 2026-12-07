@@ -2,8 +2,10 @@ name: tests
 
 on:
   push:
+    branches: ["**"]  # version tags run these tests through release.yml instead
   pull_request:
   workflow_dispatch:
+  workflow_call:  # release.yml runs the whole suite before it signs anything
 
 jobs:
   bridge:
@@ -27,6 +29,8 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Portable tests (native host + MCP server, every transport)
         run: python -m unittest -v tests/test_portable.py
+      - name: Release helper tests
+        run: python -m unittest -v tests/test_release.py
       - name: Full bridge tests (Linux, macOS)
         if: runner.os != 'Windows'
         run: python -m unittest -v tests/test_bridge.py

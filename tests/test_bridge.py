@@ -28,6 +28,8 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(ROOT, "native-host", "ffclaude_bridge.py")
+with open(SCRIPT, encoding="utf-8") as _f:  # the bridge's own version, so release bumps don't break tests
+    VERSION = next(line.split('"')[1] for line in _f if line.startswith("VERSION = "))
 TOOLS_JSON = os.path.join(ROOT, "extension", "tools.json")
 PROTOCOL_MD = os.path.join(ROOT, "docs", "PROTOCOL.md")
 FRAME_LIMIT = 1024 * 1024
@@ -235,7 +237,7 @@ class FakeExtension:
             self.proc.stdin.flush()
 
     def hello(self):
-        self.send({"type": "hello", "version": "0.0.1"})
+        self.send({"type": "hello", "version": VERSION})
         return self.hello_q.get(timeout=TIMEOUT)
 
     def _read(self):
@@ -407,7 +409,7 @@ class HostTests(BridgeTestCase):
         ack = ext.hello()
         expected = os.path.join(self.sb.socket_dir, "%d.sock" % ext.proc.pid)
         self.assertEqual(ack["type"], "hello_ack")
-        self.assertEqual(ack["version"], "0.0.1")
+        self.assertEqual(ack["version"], VERSION)
         self.assertEqual(ack["socket"], expected)
         self.assertEqual(stat.S_IMODE(os.stat(self.sb.socket_dir).st_mode), 0o700)
         self.assertTrue(stat.S_ISSOCK(os.lstat(expected).st_mode))
@@ -478,7 +480,7 @@ class McpServerTests(BridgeTestCase):
         self.assertEqual(reply["jsonrpc"], "2.0")
         self.assertEqual(result["protocolVersion"], "2025-03-26")
         self.assertEqual(result["capabilities"], {"tools": {"listChanged": False}})
-        self.assertEqual(result["serverInfo"], {"name": "ffclaude", "version": "0.0.1"})
+        self.assertEqual(result["serverInfo"], {"name": "ffclaude", "version": VERSION})
         self.assertIn("tabs_context", result["instructions"])
         expected = doc_block("MCP_INSTRUCTIONS")
         if expected is not None:

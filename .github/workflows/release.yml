@@ -1,0 +1,98 @@
+name: release
+
+# Push a version tag to test, sign and publish a release:
+#     python3 tools/release.py bump 0.0.2
+#     git commit -am "Release 0.0.2" && git tag v0.0.2 && git push origin main v0.0.2
+# Run it from the Actions tab ("Run workflow") for a dry run: the same tests and checks, including Mozilla's
+# add-on linter, but nothing is signed or published.
+# One-time setup and troubleshooting: docs/RELEASING.md
+
+on:
+  push:
+    tags: ["v[0-9]*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+
+  release:
+    name: ${{ github.event_name == 'push' && 'sign and publish' || 'dry run (no signing)' }}
+    needs: tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # to create the GitHub release
+    env:
+      PUBLISH: ${{ github.event_name == 'push' }}
+      TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Versions agree (tag, add-on, bridge, README, CHANGELOG)
+        run: python tools/release.py check "$TAG"
+
+      - name: Mozilla's add-on linter
+        # --self-hosted: the add-on is distributed from GitHub (it has an update_url), not listed on AMO
+        run: npx --yes web-ext@8 lint --source-dir extension --self-hosted
+
+      - name: Signing keys are set
+        if: env.PUBLISH == 'true'
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
+          WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          if [ -z "$WEB_EXT_API_KEY" ] || [ -z "$WEB_EXT_API_SECRET" ]; then
+            echo "::error::Add the AMO_JWT_ISSUER and AMO_JWT_SECRET repository secrets first (docs/RELEASING.md)."
+            exit 1
+          fi
+
+      - name: Sign with addons.mozilla.org (unlisted)
+        if: env.PUBLISH == 'true'
+        env:
+          # web-ext reads its options from WEB_EXT_* variables, which keeps the keys off the command line
+          WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
+          WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: >
+          npx --yes web-ext@8 sign --source-dir extension --artifacts-dir web-ext-artifacts
+          --channel unlisted --approval-timeout 1800000
+
+      - name: Package without signing (dry run)
+        if: env.PUBLISH != 'true'
+        run: |
+          python install.py --package-only
+          mkdir -p web-ext-artifacts && cp dist/ffclaude.xpi web-ext-artifacts/
+
+      - name: Release files (ffclaude-<version>.xpi, updates.json, notes)
+        run: python tools/release.py assets "${TAG:-v$(python tools/release.py version)}" web-ext-artifacts dist/release
+
+      - name: Publish the GitHub release
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          files=(dist/release/ffclaude-*.xpi dist/release/updates.json)
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "${files[@]}" --clobber
+          else
+            gh release create "$TAG" --verify-tag --title "ffclaude ${TAG#v}" --notes-file dist/release/notes.md "${files[@]}"
+          fi
+
+      - name: Keep the dry-run files
+        if: env.PUBLISH != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-dry-run
+          path: dist/release/

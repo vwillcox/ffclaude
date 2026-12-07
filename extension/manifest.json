@@ -8,6 +8,7 @@
     "gecko": {
       "id": "ffclaude@ffclaude.local",
       "strict_min_version": "142.0",
+      "update_url": "https://github.com/vwillcox/ffclaude/releases/latest/download/updates.json",
       "data_collection_permissions": {
         "required": ["websiteContent"]
       }
