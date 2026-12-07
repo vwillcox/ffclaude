@@ -1,0 +1,58 @@
+{
+  "manifest_version": 2,
+  "name": "ffclaude – Claude browser agent (unofficial)",
+  "short_name": "ffclaude",
+  "version": "0.0.1",
+  "description": "Lets Claude see and act on web pages in Firefox/Zen: a sidebar chat that runs on your Claude Code login, and a bridge so Claude Code in the terminal can drive the browser.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "ffclaude@ffclaude.local",
+      "strict_min_version": "142.0",
+      "data_collection_permissions": {
+        "required": ["websiteContent"]
+      }
+    }
+  },
+  "permissions": [
+    "tabs",
+    "tabGroups",
+    "<all_urls>",
+    "storage",
+    "nativeMessaging",
+    "webRequest",
+    "webNavigation",
+    "menus"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["early.js"],
+      "run_at": "document_start"
+    }
+  ],
+  "background": {
+    "scripts": ["background.js"],
+    "persistent": true
+  },
+  "sidebar_action": {
+    "default_title": "Claude",
+    "default_panel": "sidebar/sidebar.html",
+    "default_icon": "icons/icon.svg",
+    "open_at_install": false
+  },
+  "browser_action": {
+    "default_title": "Claude (ffclaude)",
+    "default_icon": "icons/icon.svg",
+    "default_area": "navbar"
+  },
+  "commands": {
+    "_execute_sidebar_action": {
+      "suggested_key": { "default": "Ctrl+Alt+C", "mac": "MacCtrl+Alt+C" },
+      "description": "Open or close the Claude sidebar"
+    }
+  },
+  "icons": {
+    "48": "icons/icon.svg",
+    "96": "icons/icon.svg"
+  }
+}

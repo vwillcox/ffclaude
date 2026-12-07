@@ -1,0 +1,363 @@
+# ffclaude: Claude in your Firefox-based browser
+
+[![tests](https://github.com/vwillcox/ffclaude/actions/workflows/tests.yml/badge.svg)](https://github.com/vwillcox/ffclaude/actions/workflows/tests.yml)
+![version](https://img.shields.io/badge/version-0.0.1-orange)
+![status](https://img.shields.io/badge/status-early%20preview-yellow)
+[![license](https://img.shields.io/badge/license-MPL--2.0-blue)](LICENSE)
+
+**ffclaude** lets Claude see and act on web pages in [Zen](https://zen-browser.app) and other Firefox-based
+browsers. It works in two ways:
+
+* **Claude Code in your terminal can drive the browser.** An MCP server (`zen-browser`) gives Claude Code
+  14 browser tools: open and close tabs, navigate, take screenshots, click, type, fill in forms, read the page,
+  run JavaScript, and read console and network logs.
+* **A sidebar chat in the browser.** Ask Claude to do something on the page you're looking at.
+
+**No API key is needed.** Everything runs through your own [Claude Code](https://claude.com/claude-code) CLI
+and your Claude login, so it uses your Pro/Max plan rather than pay-per-token API billing.
+
+![Claude Code filling in a form in Zen, with the orange "Claude Code" tab group and the on-page Stop button](docs/screenshots/claude-code.png)
+
+> [!IMPORTANT]
+> **ffclaude 0.0.1 is an early preview.** Read [Known issues](#known-issues-and-limitations) before you install it. In short:
+> * The add-on is **not signed by Mozilla**. You have to allow unsigned add-ons, which **regular Firefox doesn't allow**.
+> * It has only been **tested in Zen on Linux**: not in standard Firefox, and not on macOS or Windows. The code
+>   supports those, and the automated tests run on all three systems, but nobody has used it there yet.
+>
+> This is an independent project. Anthropic didn't make it and doesn't support it.
+
+---
+
+## Contents
+
+* [Screenshots](#screenshots)
+* [What works where](#what-works-where)
+* [Install](#install)
+* [Using it from Claude Code (terminal)](#using-it-from-claude-code-terminal)
+* [Using the sidebar](#using-the-sidebar)
+* [Claude's tabs and tab groups](#claudes-tabs-and-tab-groups)
+* [Stopping Claude](#stopping-claude)
+* [Security and privacy](#security-and-privacy)
+* [Known issues and limitations](#known-issues-and-limitations)
+* [Configuration](#configuration)
+* [Troubleshooting](#troubleshooting)
+* [Uninstall](#uninstall)
+* [Development](#development)
+* [License](#license)
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Sidebar chat after filling in a booking form](docs/screenshots/sidebar-chat.png) | ![Sidebar asking for permission to act on a site](docs/screenshots/sidebar-permission.png) |
+| **Sidebar chat.** Claude fills in a form in the page you're on and stops before submitting it. | **Per-site permission.** The sidebar asks before Claude first acts on a site. |
+| ![Claude Code acting on a page](docs/screenshots/claude-code.png) | ![The page after the user pressed Stop](docs/screenshots/stopped.png) |
+| **Claude Code at work.** An orange glow and a "Claude: …" pill show what it's doing. | **Stopped.** One click on the pill stops Claude in that tab until you let it continue. |
+
+All four come from Zen 1.25 on Linux and show a real session (the sidebar chat used Claude Haiku).
+`tools/screenshots.py` regenerates them.
+
+## What works where
+
+| | Status |
+|---|---|
+| **Zen** (Linux) | ✅ Tested: Zen 1.25.1b (Firefox 161 base), Claude Code 2.1.337 |
+| **Zen** (macOS, Windows) | 🟡 Should work; not tried yet |
+| **Firefox Developer Edition / Nightly / ESR, LibreWolf, Floorp** | 🟡 Should work (they allow unsigned add-ons); not tried yet |
+| **Firefox (regular release)** | ⚠️ Won't install an unsigned add-on. Load it temporarily from `about:debugging` (it's gone after a restart), or [sign it yourself](#the-add-on-isnt-signed) |
+| **Flatpak / Snap browsers** | ⚠️ The sandbox gets in the way. See [Flatpak and Snap browsers](#flatpak-and-snap-browsers) |
+| **Linux** (any distribution) | ✅ Tested on Arch Linux; nothing is distribution-specific |
+| **macOS** | 🟡 Installer and unit tests pass in CI (GitHub Actions); not tried with a real browser yet |
+| **Windows 10/11** | 🟡 Installer and unit tests pass in CI; not tried with a real browser yet |
+| **Chrome / Edge / Brave** | ❌ Not supported (use Anthropic's own Claude in Chrome) |
+
+You also need **Python 3.9+** (standard library only, nothing to `pip install`), **Claude Code** installed
+and logged in (`claude` works in a terminal), and a browser based on **Firefox 142 or newer**.
+
+If you try it somewhere marked 🟡, please [open an issue](https://github.com/vwillcox/ffclaude/issues) and say how it went.
+
+## Install
+
+### 1. Get the code
+
+```bash
+git clone https://github.com/vwillcox/ffclaude.git
+cd ffclaude
+```
+
+(Or download the ZIP from GitHub and unpack it.) Keep the folder where it is: the browser and Claude Code
+run the bridge from it.
+
+### 2. Run the installer
+
+| Linux / macOS | Windows (PowerShell or cmd) |
+|---|---|
+| `python3 install.py` | `py install.py` |
+
+The installer only touches your user account (no admin rights) and is safe to run again. It:
+
+1. packages the extension as `dist/ffclaude.xpi`;
+2. registers the native-messaging host `ffclaude_bridge`, which lets the browser start the bridge:
+   * **Linux:** `~/.mozilla/native-messaging-hosts/` (and the LibreWolf, Floorp or Zen folders if they exist)
+   * **macOS:** `~/Library/Application Support/Mozilla/NativeMessagingHosts/`
+   * **Windows:** the registry key `HKCU\Software\Mozilla\NativeMessagingHosts\ffclaude_bridge`
+3. saves the location of your `claude` CLI (and your `PATH`) in ffclaude's config file;
+4. runs `claude mcp add --scope user zen-browser -- <python> <path>/native-host/ffclaude_bridge.py mcp`.
+
+### 3. Allow unsigned add-ons
+
+Open `about:config` in the browser, accept the warning, search for `xpinstall.signatures.required` and set it to
+**`false`**. Zen, Firefox Developer Edition, Nightly, ESR and LibreWolf respect this setting; regular Firefox
+ignores it ([why, and what else you can do](#the-add-on-isnt-signed)).
+
+### 4. Install the add-on
+
+`about:addons` → ⚙ (gear icon) → **Install Add-on From File…** → choose `dist/ffclaude.xpi`.
+On Linux you can also run `zen-browser dist/ffclaude.xpi`.
+
+Firefox will warn that the add-on can **access your data for all websites** and **exchange messages with programs
+other than Firefox**. ffclaude needs both: the first to read and act on pages, the second to talk to Claude Code.
+
+### 5. Restart Claude Code
+
+Restart any running Claude Code sessions (or run `/mcp` in them) so they load the `zen-browser` tools.
+
+That's it. Open the sidebar with the toolbar button, or press **Ctrl+Alt+C** (**Ctrl+Option+C** on a Mac).
+
+## Using it from Claude Code (terminal)
+
+Ask in plain words, for example:
+
+> *Open the staging site in Zen and check that the signup form shows an error for a bad email address.*
+
+The browser must be running with the add-on enabled. Claude Code then:
+
+* calls `tabs_context` / `tabs_create`. New tabs open in an orange **Claude Code** tab group in your current window;
+* looks with `computer` → `screenshot`, `read_page`, `find` and `get_page_text`;
+* acts with clicks, typing, key presses, scrolling, `form_input`, `navigate` and `javascript_tool`;
+* debugs with `read_console_messages` and `read_network_requests`;
+* uploads local files into file inputs with `file_upload`.
+
+In Claude Code the tools are named `mcp__zen-browser__<tool>`. Claude Code asks for your approval before it uses
+them, as it does for any other tool, unless you allow them in its settings.
+
+**Claude Code can only use tabs it opened, or tabs you gave it.** To hand over one of your own tabs, drag it into the
+**Claude Code** group, or right-click the tab (or the toolbar button) and choose **Let Claude Code control this tab**.
+The toolbar badge shows how many tabs Claude Code controls.
+
+## Using the sidebar
+
+Click the toolbar button or press **Ctrl+Alt+C** (**Ctrl+Option+C** on a Mac). Type a request, and Claude works in the
+tab you're looking at.
+
+* The first time Claude acts on a site, you're asked to **Allow once**, **Always allow** or **Deny**. You can turn
+  this off in Settings and review the sites you always allow.
+* Pick a model in Settings (Opus, Sonnet, Haiku, Fable, or your Claude Code default).
+* Behind the scenes the sidebar runs a headless `claude -p` session on your login. That session has **no shell
+  or file tools** (`--tools ""`), loads **none of your Claude Code settings, hooks or plugins**
+  (`--setting-sources ""`), and runs in an empty folder. A malicious page therefore can't get it to touch your machine.
+* Closing the sidebar while Claude is replying stops the reply, so nothing keeps acting on pages out of sight.
+
+## Claude's tabs and tab groups
+
+Claude's tabs live in their own tab group. Zen shows the group as a coloured label in the tab bar, with Claude's tabs
+under it.
+
+| Group | Holds | Label |
+|---|---|---|
+| **Claude Code** (orange) | tabs a terminal Claude Code session opened or was given | `Claude Code` when idle · `Claude Code ▶` while it acts · `Claude Code ⏸` (grey) after you press Stop |
+| **Claude** (orange) | tabs the sidebar chat opened | `Claude`, with the same ▶ / ⏸ marks |
+
+* **Drag a tab into the group** to hand it to Claude, and **drag it out** (or ungroup it) to take it back.
+* The tab you're chatting about in the sidebar is shared with Claude **without** being moved. Only tabs Claude opens
+  go into the **Claude** group.
+* Pinned tabs and Zen Essentials are never moved into a group, because grouping would unpin them.
+* If you rename a group, ffclaude stops changing its label. ffclaude only ever touches groups it created.
+* After a browser restart the groups come back with your session, and the tabs in them belong to Claude again.
+* To turn grouping off, untick *Group Claude's tabs in the tab bar* in the sidebar's Settings.
+
+## Stopping Claude
+
+While Claude works on a page, the page gets an orange glow and a **Claude: …** pill with a **Stop** button. Stop
+blocks every further action in that tab, for both the sidebar and Claude Code, until you click **Let Claude
+continue** (or send a new sidebar message from that tab). Only a real click counts: the page itself can't press
+these buttons.
+
+## Security and privacy
+
+Letting an AI drive your browser is powerful, so read this section carefully.
+
+* **What stays local.** The add-on, the bridge and the Claude Code CLI all run on your machine. What Claude sees
+  (page text, screenshots, tool results) goes to Anthropic as part of your Claude Code session, exactly as when
+  Claude Code reads a file. ffclaude itself sends nothing anywhere else.
+* **Treat web pages as untrusted.** Both the sidebar and the Claude Code instructions say so, but *prompt
+  injection* (a page trying to steer Claude) is an unsolved problem. Watch what Claude does on pages you don't trust,
+  and use Stop.
+* **The sidebar is boxed in:** it has browser tools only, asks before acting on each new site, and is told to ask you
+  before purchases, sending messages, posting, deleting, or entering personal data. It's told never to type passwords
+  or payment details.
+* **Terminal Claude Code has your normal Claude Code permissions** and can only use its own or shared tabs. There is
+  no per-site prompt on this side; Claude Code's own tool-approval prompts are the gate.
+* `javascript_tool` runs JavaScript in the page, with the page's own privileges. On pages whose Content Security
+  Policy blocks `eval`, it runs in the add-on's content script instead, but only when the browser itself reports
+  the block.
+* **The link between Claude Code and the browser is private to your user account.** On Linux and macOS it's a
+  Unix socket in a folder only you can open (mode 0700). On Windows it's a localhost TCP port, and every connection
+  must first present a random 256-bit token stored in your profile folder.
+* `file_upload` only reads files from the folder Claude Code started in, or the temp folder (see
+  [Configuration](#configuration)).
+* Screenshots Claude saves to disk and the bridge log stay in ffclaude's cache folder.
+
+Found a security problem? Please see [SECURITY.md](SECURITY.md).
+
+## Known issues and limitations
+
+### The add-on isn't signed
+
+Mozilla only lets unsigned add-ons into browsers that allow it (`xpinstall.signatures.required = false`): Zen,
+Firefox Developer Edition, Nightly, ESR, unbranded builds and LibreWolf. **Regular Firefox refuses them.** Your
+options there:
+
+* load it for the current session from `about:debugging` → *This Firefox* → *Load Temporary Add-on…* →
+  `extension/manifest.json` (it's removed when Firefox restarts);
+* or sign your own copy: change the add-on id (`browser_specific_settings.gecko.id` in `extension/manifest.json`),
+  create API keys on [addons.mozilla.org](https://addons.mozilla.org/developers/addon/api/key/), then run
+  `npx web-ext sign --channel=unlisted --source-dir extension`. Unlisted signing is automatic and private, but if
+  you change the id, also change `EXT_ID` in `install.py` and run it again.
+
+A signed release may come later. It isn't on addons.mozilla.org yet.
+
+### Only tested in Zen on Linux
+
+Version 0.0.1 was developed and tested in **Zen 1.25.1b on Linux** (Arch). Firefox's extension APIs are the
+same, so other Firefox-based browsers *should* work, but nobody has tried them yet. Zen behaviour that ffclaude
+already allows for:
+
+* Zen opens links from other apps in a "Little Zen" window. ffclaude never puts Claude's tabs there.
+* Zen turns Firefox's tab groups off by default, but the add-on API still works and Zen shows the groups as labels in
+  its vertical tab bar. Long labels get cut off at about 165 px.
+* With Zen's window sync on, Claude's tabs go into a group in your current window instead of a separate window.
+
+### macOS and Windows haven't been tried in a real browser
+
+The installer, the native host and the MCP server are written for all three systems, and the automated tests
+(`tests/test_portable.py`, plus the installer) run on Linux, macOS and Windows in CI. Nobody has yet driven a real
+browser with them on macOS or Windows. Specific things to know:
+
+* **Windows:** Claude Code's native build (`claude.exe`) is preferred. npm's `claude.cmd` is handled by running the
+  Node script it wraps, because cmd.exe mangles the arguments the sidebar needs. Windows has no gentle "interrupt"
+  for a child process, so **Stop** in the sidebar ends the reply at once (the chat can still continue). Use the
+  python.org installer for Python if you can; Microsoft Store Python redirects some app-data folders.
+* **macOS:** browsers started from the Dock get a minimal `PATH`. The installer records yours so the sidebar can find
+  `claude` and `node`. If you install Claude Code later, run `python3 install.py` again.
+
+### Flatpak and Snap browsers
+
+Sandboxed browsers can't start programs outside the sandbox the usual way, so the bridge won't start in them:
+
+* **Flatpak** (for example `app.zen_browser.zen`): not supported yet. Use Zen's tarball, AppImage or a distribution
+  package instead. (Advanced users: it can be made to work with `flatpak-spawn --host` and
+  `flatpak override --user --talk-name=org.freedesktop.Flatpak <app-id>`, which weakens the sandbox.)
+* **Snap Firefox** (Ubuntu's default) supports native messaging through a desktop portal and may ask you to allow
+  it. Untested.
+
+The installer warns you if it finds one of these.
+
+### Input is simulated
+
+Chrome lets its extensions send real ("trusted") input through the debugger protocol. Firefox has no such API for
+add-ons, so ffclaude simulates input with DOM events. Clicking, typing (including in React/Vue inputs), keys like
+Enter, Tab, Backspace and the arrows, scrolling, and drag and drop all work on ordinary sites. However:
+
+* canvas-based apps (Google Docs, Figma, games) and sites that ignore synthetic events may not respond;
+* CSS `:hover` styles don't trigger;
+* native `<select>` popups and the browser's context menu don't open (use `form_input`);
+* clipboard shortcuts (copy and paste) can't be performed.
+
+### Other limitations
+
+* **Cross-origin iframes** can't be read or clicked into. Same-origin iframes and shadow DOM work.
+* `find` is a keyword search, not an AI search.
+* There's no GIF recorder.
+* Some pages can't be scripted by any add-on: `about:` pages, addons.mozilla.org, reader view and the PDF viewer.
+* The add-on uses Manifest V2, which Firefox continues to support.
+* The sidebar and Claude Code both use your Claude plan's usage limits.
+
+## Configuration
+
+| Where | What |
+|---|---|
+| Config file | Linux/macOS: `~/.config/ffclaude/config.json` · Windows: `%APPDATA%\ffclaude\config.json`. Keys: `claude_path` (the `claude` CLI the sidebar runs) and `path` (extra `PATH` for it). Written by `install.py`. |
+| Log | Linux/macOS: `~/.cache/ffclaude/bridge.log` · Windows: `%LOCALAPPDATA%\ffclaude\cache\bridge.log` |
+| `FFCLAUDE_UPLOAD_ROOTS` | Extra folders `file_upload` may read from, separated by `:` (`;` on Windows). |
+| `FFCLAUDE_MCP_NAME` | MCP server name `install.py` registers (default `zen-browser`). |
+| `FFCLAUDE_DEBUG=1` | Verbose bridge log. |
+| `FFCLAUDE_IDLE_TIMEOUT` | Seconds before an idle sidebar session is stopped (default 1800). |
+| `FFCLAUDE_TRANSPORT=tcp` | Use the localhost-TCP link everywhere (it's the default on Windows; mainly for testing). |
+
+The `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME` and `XDG_RUNTIME_DIR` variables are respected on Linux and macOS.
+
+## Troubleshooting
+
+* **The sidebar says the bridge isn't connected.** Run the installer again, then restart the browser. Check the
+  bridge log (see above) and the Browser Console (Ctrl+Shift+J).
+* **Claude Code says it can't reach the browser.** The browser must be running with the add-on enabled.
+  `claude mcp get zen-browser` should list the server. Run `/mcp` in Claude Code to reconnect.
+* **The sidebar can't find `claude`.** Set `claude_path` in the config file, or run the installer again from a
+  terminal where `claude` works.
+* **`file_upload` refuses a file.** Copy the file into the folder Claude Code was started in, or add its folder to
+  `FFCLAUDE_UPLOAD_ROOTS`.
+* **Clicks or typing do nothing on a site.** See [Input is simulated](#input-is-simulated). Try asking Claude to use
+  `form_input`, keyboard actions or `javascript_tool` instead.
+
+Still stuck? [Open an issue](https://github.com/vwillcox/ffclaude/issues/new/choose) with your OS, browser and
+version, and the relevant lines of `bridge.log`.
+
+## Uninstall
+
+```bash
+python3 install.py --uninstall        # Windows: py install.py --uninstall
+```
+
+This removes the native-messaging registration and the Claude Code MCP server. Then remove the add-on in
+`about:addons`. Your settings and logs stay in the config and cache folders until you delete them.
+
+## Development
+
+```
+extension/            the add-on (Manifest V2, plain JavaScript, no build step)
+  manifest.json
+  background.js       tool executor, tab scoping and groups, bridge connection, chat relay, site permissions
+  content.js          page outline, element search, simulated input, forms, JS evaluation, console capture, indicator
+  early.js            document_start helper (console capture before page scripts run)
+  tools.json          tool definitions shared by the add-on and the MCP server
+  sidebar/            chat UI
+native-host/
+  ffclaude_bridge.py  native-messaging host + MCP server + headless Claude Code runner (Python standard library only)
+install.py            cross-platform installer / uninstaller
+docs/PROTOCOL.md      every message format between the pieces
+tests/                unit, cross-platform and end-to-end tests
+tools/screenshots.py  regenerates docs/screenshots from a headless Zen
+```
+
+```bash
+python3 -m unittest tests/test_portable.py   # host + MCP server round trip, every transport (Linux, macOS, Windows)
+python3 -m unittest tests/test_bridge.py     # bridge, MCP server and chat runner in depth (Linux, macOS)
+python3 tests/e2e.py                         # real headless Zen + add-on + bridge, through MCP (~1 min)
+python3 tests/e2e.py --transport tcp         # the same over the Windows-style TCP link
+python3 tests/e2e.py --with-claude           # also lets a real `claude -p` (Haiku, your login) drive it
+python3 tools/screenshots.py                 # refresh the README screenshots (one Haiku request)
+```
+
+The end-to-end test and the screenshot script use a throwaway profile and runtime folder, so they don't touch your
+browser. GitHub Actions runs the unit tests on Linux, macOS and Windows (Python 3.9 and 3.13), and runs the
+end-to-end test against the latest Zen on Linux.
+
+Issues and pull requests are welcome. For bigger changes, please open an issue first.
+
+## License
+
+[Mozilla Public License 2.0](LICENSE).
+
+ffclaude is an independent project. Anthropic didn't make it and doesn't endorse it. "Claude" and "Claude Code"
+are trademarks of Anthropic. Zen and Firefox are trademarks of their respective owners.

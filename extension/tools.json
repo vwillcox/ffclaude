@@ -1,0 +1,225 @@
+[
+  {
+    "name": "tabs_context",
+    "description": "List the browser tabs you are allowed to control, with their tab IDs, titles and URLs. Call this at least once before using other browser tools so you know which tabs exist. Each new task should normally work in its own tab (see tabs_create) rather than reusing one, unless the user asks you to use a specific tab.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "createIfEmpty": {
+          "type": "boolean",
+          "description": "If you have no tabs yet, open a new empty one for you (in the Claude Code tab group when driven from Claude Code). Has no effect if you already have tabs."
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "tabs_create",
+    "description": "Open a new tab that you control, optionally loading a URL. Tabs you create are yours to clean up: close each one with tabs_close when you no longer need it, unless the user asked to see it or wants it kept open.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "Optional URL to load in the new tab (https:// is assumed if no scheme is given)."
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "tabs_close",
+    "description": "Close one of your tabs by its ID.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "tabId": { "type": "integer", "description": "The ID of the tab to close (from tabs_context)." }
+      },
+      "required": ["tabId"]
+    }
+  },
+  {
+    "name": "navigate",
+    "description": "Navigate a tab to a URL, or go back/forward in its history, and wait for the page to load. tabId may be omitted for URL navigation: your most recently used tab is navigated, or a new one is opened if you have none (its ID is reported in the result).",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "The URL to load (https:// is assumed if no scheme is given), or \"back\" / \"forward\" to move through history."
+        },
+        "tabId": { "type": "integer", "description": "Tab to navigate. Required for \"back\" and \"forward\"." }
+      },
+      "required": ["url"]
+    }
+  },
+  {
+    "name": "computer",
+    "description": "Use the mouse and keyboard on a web page and take screenshots.\n* Input is simulated with DOM events inside the page (Firefox has no trusted-input API for extensions), so canvas-based editors and pages that reject synthetic events may not respond; if an action seems to do nothing, try a different approach (a ref from read_page/find, form_input, the keyboard, or javascript_tool).\n* Coordinates are pixels in the most recent screenshot of that tab (the size is reported with every screenshot). Take a screenshot before clicking by coordinate.\n* Prefer clicking by `ref` (from read_page or find) when you have one; it does not depend on the screenshot.\n* Click the centre of elements, not their edges.\n* Clicking an <input type=file> cannot open a file picker; use file_upload instead (Claude Code only). Native <select> dropdowns do not open; use form_input.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["screenshot", "left_click", "right_click", "double_click", "triple_click", "hover", "type", "key", "scroll", "scroll_to", "left_click_drag", "zoom", "wait"],
+          "description": "* `screenshot`: capture the visible part of the page.\n* `left_click` / `right_click` / `double_click` / `triple_click`: click at `coordinate` or on `ref`.\n* `hover`: move the pointer over `coordinate` or `ref` (fires mouseover/mousemove; CSS :hover styles are not triggered).\n* `type`: type `text` into the focused element.\n* `key`: press key(s) given in `text`, space-separated, e.g. \"Enter\", \"Tab\", \"ctrl+a\", \"shift+Tab\", \"Backspace Backspace\".\n* `scroll`: scroll at `coordinate` in `scroll_direction` by `scroll_amount` wheel ticks.\n* `scroll_to`: scroll the element `ref` into view.\n* `left_click_drag`: drag from `start_coordinate` to `coordinate`.\n* `zoom`: capture `region` at higher resolution for a closer look.\n* `wait`: wait `duration` seconds (max 10)."
+        },
+        "tabId": { "type": "integer", "description": "Tab to act on (from tabs_context)." },
+        "coordinate": {
+          "type": "array",
+          "items": { "type": "number" },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "(x, y) in screenshot pixels. Required for clicks/hover without a ref and for scroll; for left_click_drag it is the end point."
+        },
+        "start_coordinate": {
+          "type": "array",
+          "items": { "type": "number" },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "(x, y) start point for left_click_drag."
+        },
+        "ref": { "type": "string", "description": "Element reference from read_page or find (e.g. \"ref_12\"). Alternative to coordinate for clicks and hover; required for scroll_to." },
+        "text": { "type": "string", "description": "Text to type (type), or keys to press (key)." },
+        "modifiers": { "type": "string", "description": "Modifier keys held during a click, combined with '+', e.g. \"ctrl\", \"shift\", \"ctrl+shift\". Supports ctrl, shift, alt, meta (cmd/win)." },
+        "scroll_direction": { "type": "string", "enum": ["up", "down", "left", "right"], "description": "Direction for scroll." },
+        "scroll_amount": { "type": "number", "minimum": 1, "maximum": 10, "description": "Wheel ticks to scroll (default 3)." },
+        "repeat": { "type": "integer", "minimum": 1, "maximum": 100, "description": "For key: how many times to repeat the key sequence (default 1)." },
+        "region": {
+          "type": "array",
+          "items": { "type": "number" },
+          "minItems": 4,
+          "maxItems": 4,
+          "description": "(x0, y0, x1, y1) rectangle in screenshot pixels for zoom."
+        },
+        "duration": { "type": "number", "minimum": 0, "maximum": 10, "description": "Seconds to wait, for wait." },
+        "scale": { "type": "number", "minimum": 0.1, "maximum": 1, "description": "For screenshot: return a smaller image (e.g. 0.5 = half width and height, about a quarter of the tokens). Coordinates always stay in the full-size frame." },
+        "save_to_disk": { "type": "boolean", "description": "For screenshot/zoom when used from Claude Code: also save the image to a file and report its path. Only set it when you intend to share the image." },
+        "action_summary": { "type": "string", "description": "A few words describing what this action does on the page, e.g. 'Opens the Filters menu'. Shown to the user in the page while you work. State the effect only; never include passwords or other secrets." }
+      },
+      "required": ["action", "tabId"]
+    }
+  },
+  {
+    "name": "read_page",
+    "description": "Get an accessibility-tree style outline of the page: roles, names, values and states of elements, each with a ref (e.g. ref_12) you can use with computer, form_input, scroll_to and file_upload. Hidden elements are omitted; elements outside the viewport are marked (offscreen). Use filter \"interactive\" for just the controls. Output is truncated at max_chars (default 50000); use ref_id or depth to focus on part of the page.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "tabId": { "type": "integer", "description": "Tab to read." },
+        "filter": { "type": "string", "enum": ["interactive", "all"], "description": "\"interactive\" for buttons, links, inputs and other controls only; \"all\" (default) for the full outline including text." },
+        "ref_id": { "type": "string", "description": "Only read this element and its descendants." },
+        "depth": { "type": "integer", "minimum": 1, "description": "Maximum tree depth (default 15)." },
+        "max_chars": { "type": "integer", "minimum": 1000, "description": "Maximum characters of output (default 50000)." }
+      },
+      "required": ["tabId"]
+    }
+  },
+  {
+    "name": "find",
+    "description": "Find elements on the page by a short description of their text, label or purpose (e.g. \"search box\", \"add to cart button\", \"Sign in link\"). This is a keyword search over element roles, names, labels, placeholders and text, not a semantic one, so use words that are likely to appear on or near the element. Returns up to 20 matches with refs.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "tabId": { "type": "integer", "description": "Tab to search." },
+        "query": { "type": "string", "description": "What to look for." }
+      },
+      "required": ["tabId", "query"]
+    }
+  },
+  {
+    "name": "form_input",
+    "description": "Set the value of a form control by its ref (from read_page or find): text inputs, textareas, selects (by option value or visible text), checkboxes and radios (true/false), date/number/range inputs and contenteditable elements. Fires the input and change events that page frameworks listen for.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "tabId": { "type": "integer", "description": "Tab containing the element." },
+        "ref": { "type": "string", "description": "Element reference, e.g. \"ref_7\"." },
+        "value": { "type": ["string", "number", "boolean"], "description": "Value to set. Booleans for checkboxes and radios." },
+        "action_summary": { "type": "string", "description": "A few words describing the effect, e.g. 'Sets the delivery date to 29 September'. Never include passwords or other secrets." }
+      },
+      "required": ["tabId", "ref", "value"]
+    }
+  },
+  {
+    "name": "get_page_text",
+    "description": "Get the readable text of the page as plain text, preferring the main article/content area. Good for reading articles and documentation.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "tabId": { "type": "integer", "description": "Tab to read." },
+        "max_chars": { "type": "integer", "minimum": 1000, "description": "Maximum characters (default 50000)." }
+      },
+      "required": ["tabId"]
+    }
+  },
+  {
+    "name": "javascript_tool",
+    "description": "Run JavaScript in the page and return the value of the last expression (REPL style: top-level await works, no need for `return`). Runs in the page's own context, so page variables are visible. If the page's Content Security Policy forbids eval, the code runs in the extension's sandbox instead (DOM access works; page variables are reachable through window.wrappedJSObject) and the result says so. Objects are returned as JSON; DOM elements as outerHTML.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "action": { "type": "string", "enum": ["javascript_exec"], "description": "Must be \"javascript_exec\"." },
+        "tabId": { "type": "integer", "description": "Tab to run the code in." },
+        "text": { "type": "string", "description": "The JavaScript to run." }
+      },
+      "required": ["action", "tabId", "text"]
+    }
+  },
+  {
+    "name": "read_console_messages",
+    "description": "Read console messages (log, info, warn, error, debug) and uncaught errors from a tab's current page. Capture starts when Claude first touches the tab and restarts on each page load. Always pass a pattern to keep the output small.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "tabId": { "type": "integer", "description": "Tab to read from." },
+        "pattern": { "type": "string", "description": "Regular expression; only matching messages are returned." },
+        "onlyErrors": { "type": "boolean", "description": "Only errors and uncaught exceptions." },
+        "clear": { "type": "boolean", "description": "Clear the stored messages after reading." },
+        "limit": { "type": "integer", "minimum": 1, "description": "Maximum messages to return (default 100, newest last)." }
+      },
+      "required": ["tabId"]
+    }
+  },
+  {
+    "name": "read_network_requests",
+    "description": "Read HTTP requests (documents, XHR/fetch, scripts, images, ...) made by a tab since Claude started tracking it. Cleared when the tab navigates to a different site. Credentials in query strings are redacted.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "tabId": { "type": "integer", "description": "Tab to read from." },
+        "urlPattern": { "type": "string", "description": "Only requests whose URL contains this text." },
+        "clear": { "type": "boolean", "description": "Clear the stored requests after reading." },
+        "limit": { "type": "integer", "minimum": 1, "description": "Maximum requests to return (default 100, newest last)." }
+      },
+      "required": ["tabId"]
+    }
+  },
+  {
+    "name": "resize_window",
+    "description": "Resize the browser window that contains a tab (useful for testing responsive layouts). Tiling window managers may refuse; the result reports the size actually applied.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "tabId": { "type": "integer", "description": "A tab in the window to resize." },
+        "width": { "type": "integer", "minimum": 200, "description": "Window width in pixels." },
+        "height": { "type": "integer", "minimum": 200, "description": "Window height in pixels." }
+      },
+      "required": ["tabId", "width", "height"]
+    }
+  },
+  {
+    "name": "file_upload",
+    "mcpOnly": true,
+    "description": "Put local files into an <input type=file> on the page, identified by its ref from read_page or find. Do not click file inputs (that would open a native picker you cannot use). Paths must be inside the directory Claude Code was started in, or the system temp directory, unless the user configured FFCLAUDE_UPLOAD_ROOTS. Total size must stay under 10 MB.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "tabId": { "type": "integer", "description": "Tab containing the file input." },
+        "ref": { "type": "string", "description": "Reference of the file input element." },
+        "paths": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Absolute paths of the files to upload." }
+      },
+      "required": ["tabId", "ref", "paths"]
+    }
+  }
+]

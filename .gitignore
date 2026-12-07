@@ -1,0 +1,13 @@
+# build output
+dist/
+# written by install.py (they contain absolute paths of this machine)
+native-host/ffclaude-host
+native-host/ffclaude-host.bat
+# Python
+__pycache__/
+*.pyc
+# editors / OS
+.DS_Store
+*~
+.vscode/
+.idea/

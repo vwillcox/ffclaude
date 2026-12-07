@@ -1,0 +1,59 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  bridge:
+    name: bridge · ${{ matrix.os }} · Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.9", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Portable tests (native host + MCP server, every transport)
+        run: python -m unittest -v tests/test_portable.py
+      - name: Full bridge tests (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: python -m unittest -v tests/test_bridge.py
+      - name: Installer round trip
+        run: |
+          python install.py --no-mcp
+          python install.py --uninstall --no-mcp
+
+  extension:
+    name: extension syntax
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: for f in extension/*.js extension/sidebar/*.js; do node --check "$f"; done
+      - run: python3 -c "import json; [json.load(open(p)) for p in ('extension/manifest.json', 'extension/tools.json')]"
+
+  e2e:
+    name: end-to-end · headless Zen (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Download Zen
+        run: |
+          curl -fsSL -o zen.tar.xz https://github.com/zen-browser/desktop/releases/latest/download/zen.linux-x86_64.tar.xz
+          mkdir -p "$RUNNER_TEMP/zen" && tar -xJf zen.tar.xz -C "$RUNNER_TEMP/zen"
+          echo "ZEN_BIN=$(find "$RUNNER_TEMP/zen" -name zen-bin -type f | head -n1)" >> "$GITHUB_ENV"
+      - name: e2e over a Unix socket
+        run: python tests/e2e.py --browser "$ZEN_BIN"
+      - name: e2e over localhost TCP (the Windows transport)
+        run: python tests/e2e.py --browser "$ZEN_BIN" --transport tcp

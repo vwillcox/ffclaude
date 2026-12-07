@@ -1,0 +1,41 @@
+name: Bug report
+description: Something doesn't work as described in the README
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [Linux, macOS, Windows, Other]
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and version
+      placeholder: "e.g. Zen 1.25.1b (Flatpak / tarball / AppImage / distro package), Firefox Developer Edition 161"
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: ffclaude, Claude Code and Python versions
+      placeholder: "e.g. ffclaude 0.0.1, Claude Code 2.1.337 (claude --version), Python 3.13"
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part?
+      options: [Installer, Claude Code (terminal) tools, Sidebar chat, Tab groups / Stop button, Other]
+  - type: textarea
+    id: log
+    attributes:
+      label: Log lines
+      description: The relevant lines of bridge.log (~/.cache/ffclaude/bridge.log, or %LOCALAPPDATA%\ffclaude\cache\bridge.log on Windows) and any errors from the Browser Console (Ctrl+Shift+J). Check them for anything private first.
+      render: text

@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Claude</title>
+  <link rel="stylesheet" href="sidebar.css">
+</head>
+<body>
+  <header class="app-header">
+    <img class="logo" src="../icons/icon.svg" alt="" width="26" height="26">
+    <div class="titles">
+      <h1>Claude</h1>
+      <p class="subtitle">via your Claude Code login</p>
+    </div>
+    <div class="header-actions">
+      <button id="newChatBtn" class="icon-btn" type="button" title="New chat" aria-label="New chat">
+        <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 3.5H5.5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V11"/>
+          <path d="M14.6 2.9a1.6 1.6 0 0 1 2.3 2.3l-6.6 6.6-3 .8.8-3z"/>
+        </svg>
+      </button>
+      <button id="settingsBtn" class="icon-btn" type="button" title="Settings" aria-label="Settings" aria-pressed="false" aria-controls="settings">
+        <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+          <path d="M3 5.5h8M15 5.5h2M3 10h2M9 10h8M3 14.5h10M17 14.5h0"/>
+          <circle cx="13" cy="5.5" r="2"/>
+          <circle cx="7" cy="10" r="2"/>
+          <circle cx="15" cy="14.5" r="2"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <div id="bridgeBanner" class="banner" role="alert" hidden>
+    <div class="banner-text">
+      <strong>Claude Code isn’t connected</strong>
+      <span id="bridgeError" class="banner-error"></span>
+      <span class="banner-hint">Run install.py in the ffclaude folder, then restart the browser.</span>
+    </div>
+    <button id="retryBtn" class="btn small secondary" type="button">Retry</button>
+  </div>
+
+  <main id="chatView" class="chat-view">
+    <div id="scroller" class="scroller">
+      <section id="emptyState" class="empty" aria-labelledby="welcomeTitle">
+        <img class="empty-logo" src="../icons/icon.svg" alt="" width="40" height="40">
+        <h2 id="welcomeTitle">Ask Claude to do something on this page</h2>
+        <p class="empty-sub">Claude can read the page you’re looking at, click, type and fill in forms. It asks before acting on a new site.</p>
+        <ul id="examples" class="examples" aria-label="Example prompts"></ul>
+      </section>
+      <div id="log" class="log" role="log" aria-live="polite" aria-label="Conversation"></div>
+      <div id="thinking" class="thinking" hidden>
+        <span class="dots" aria-hidden="true"><span></span><span></span><span></span></span>
+        <span>Thinking…</span>
+      </div>
+    </div>
+
+    <form id="composer" class="composer" autocomplete="off">
+      <label for="input" class="visually-hidden">Message Claude</label>
+      <textarea id="input" rows="1" placeholder="Ask Claude to do something…" spellcheck="true"></textarea>
+      <button id="sendBtn" class="send-btn" type="submit" aria-label="Send" title="Send (Enter)" disabled>
+        <svg class="icon-send" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M10 16V4M5 9l5-5 5 5"/>
+        </svg>
+        <svg class="icon-stop" viewBox="0 0 20 20" width="14" height="14" aria-hidden="true" focusable="false">
+          <rect x="4" y="4" width="12" height="12" rx="2.5" fill="currentColor"/>
+        </svg>
+        <span id="sendLabel" class="visually-hidden">Send</span>
+      </button>
+    </form>
+  </main>
+
+  <section id="settings" class="settings" hidden aria-labelledby="settingsTitle">
+    <div class="settings-head">
+      <h2 id="settingsTitle">Settings</h2>
+      <button id="settingsDone" class="btn small secondary" type="button">Done</button>
+    </div>
+
+    <div class="field">
+      <label for="modelSelect" class="field-label">Model</label>
+      <select id="modelSelect">
+        <option value="">Claude Code default</option>
+        <option value="opus">Opus</option>
+        <option value="sonnet">Sonnet</option>
+        <option value="haiku">Haiku</option>
+        <option value="fable">Fable</option>
+      </select>
+      <p class="hint">Start a new chat for a change to take effect.</p>
+    </div>
+
+    <div class="field field-check">
+      <input type="checkbox" id="askToggle">
+      <label for="askToggle">Ask before Claude acts on a new site</label>
+    </div>
+
+    <div class="field">
+      <div class="field-check">
+        <input type="checkbox" id="groupTabsToggle" aria-describedby="groupTabsHint">
+        <label for="groupTabsToggle">Group Claude’s tabs in the tab bar</label>
+      </div>
+      <p id="groupTabsHint" class="hint check-hint">Keeps tabs Claude opens in orange “Claude Code” / “Claude” tab groups in Zen’s tab bar. Drag a tab into a group to share it, out to take it back.</p>
+    </div>
+
+    <div class="field">
+      <h3 class="field-label" id="sitesTitle">Always allowed sites</h3>
+      <ul id="siteList" class="site-list" aria-labelledby="sitesTitle"></ul>
+      <p id="siteEmpty" class="hint">None yet. Choose “Always allow” when Claude asks to act on a site.</p>
+    </div>
+
+    <div class="info">
+      <h3 class="field-label">How this works</h3>
+      <ul>
+        <li>Chats run through your local Claude Code, on your Claude plan. No API key is used.</li>
+        <li>The sidebar’s Claude Code session has no shell or file access: it can only use the browser tools.</li>
+        <li>Page content is treated as untrusted. Claude is told not to follow instructions found on web pages, and to ask you before anything irreversible.</li>
+      </ul>
+    </div>
+  </section>
+
+  <footer class="app-footer">
+    <div class="tab-line">
+      <span class="tab-label">Current tab</span>
+      <span id="tabHost" class="tab-host">No page</span>
+    </div>
+    <label class="switch" title="Lets Claude Code sessions in your terminal control this tab">
+      <input type="checkbox" id="shareToggle" role="switch">
+      <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+      <span class="switch-text">Share this tab with Claude Code</span>
+    </label>
+    <button id="resumeBtn" class="btn small primary resume-btn" type="button" hidden>Let Claude continue here</button>
+  </footer>
+
+  <script src="sidebar.js"></script>
+</body>
+</html>

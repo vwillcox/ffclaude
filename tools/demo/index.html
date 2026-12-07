@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Larkspur Library · Book a study room</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22%3E%3Crect width=%2224%22 height=%2224%22 rx=%225%22 fill=%22%232f6f5e%22/%3E%3Cpath d=%22M6 17V8a1.5 1.5 0 0 1 1.5-1.5H11v11H7.5A1.5 1.5 0 0 0 6 19zM18 17V8a1.5 1.5 0 0 0-1.5-1.5H13v11h3.5A1.5 1.5 0 0 1 18 19z%22 fill=%22none%22 stroke=%22white%22 stroke-width=%221.5%22/%3E%3C/svg%3E">
+<style>
+  :root { --ink: #1f2a2e; --muted: #5f6b70; --line: #dfe5e3; --bg: #f6f4ef; --card: #fff; --brand: #2f6f5e; --brand-2: #e8f1ed; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg); }
+  header { background: var(--brand); color: #fff; }
+  .bar { max-width: 1040px; margin: 0 auto; padding: 14px 24px; display: flex; align-items: center; gap: 28px; }
+  .logo { font-weight: 700; font-size: 18px; letter-spacing: .2px; display: flex; align-items: center; gap: 10px; }
+  .logo svg { width: 26px; height: 26px; }
+  nav { display: flex; gap: 20px; font-size: 14px; opacity: .9; }
+  nav a { color: #fff; text-decoration: none; }
+  nav a.on { border-bottom: 2px solid #fff; padding-bottom: 2px; }
+  main { max-width: 1040px; margin: 0 auto; padding: 28px 24px 60px; display: grid; grid-template-columns: 1.1fr .9fr; gap: 28px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  .lede { color: var(--muted); margin: 0 0 20px; }
+  .rooms { display: grid; gap: 12px; }
+  .room { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; display: flex; gap: 14px; align-items: center; }
+  .room .pic { width: 64px; height: 64px; border-radius: 10px; background: var(--brand-2); display: grid; place-items: center; font-size: 26px; flex: none; }
+  .room h3 { margin: 0; font-size: 16px; }
+  .room p { margin: 2px 0 0; color: var(--muted); font-size: 13.5px; }
+  .tag { margin-left: auto; font-size: 12px; padding: 3px 9px; border-radius: 999px; background: var(--brand-2); color: var(--brand); white-space: nowrap; }
+  form { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px; align-self: start; }
+  form h2 { margin: 0 0 14px; font-size: 18px; }
+  label { display: block; font-size: 13px; font-weight: 600; margin: 12px 0 5px; }
+  input, select { width: 100%; padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: #fff; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .check { display: flex; gap: 8px; align-items: center; font-weight: 400; margin-top: 14px; }
+  .check input { width: auto; }
+  button { margin-top: 18px; width: 100%; padding: 11px; border: 0; border-radius: 9px; background: var(--brand); color: #fff; font: 600 15px system-ui, sans-serif; cursor: pointer; }
+  .note { font-size: 12.5px; color: var(--muted); margin-top: 10px; text-align: center; }
+  #done { display: none; margin-top: 14px; padding: 10px 12px; border-radius: 8px; background: var(--brand-2); color: var(--brand); font-weight: 600; }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <div class="logo">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><path d="M4 19V6a2 2 0 0 1 2-2h5v15H6a2 2 0 0 0-2 2zM20 19V6a2 2 0 0 0-2-2h-5v15h5a2 2 0 0 1 2 2z"/></svg>
+      Larkspur Library
+    </div>
+    <nav><a href="#">Catalogue</a><a href="#">Events</a><a class="on" href="#">Study rooms</a><a href="#">My account</a></nav>
+  </div>
+</header>
+<main>
+  <section>
+    <h1>Book a study room</h1>
+    <p class="lede">Rooms can be booked up to two weeks ahead, for up to three hours a day.</p>
+    <div class="rooms">
+      <div class="room"><div class="pic">🤫</div><div><h3>Quiet Room</h3><p>Seats 4 · silent study · natural light</p></div><span class="tag">3 slots free Friday</span></div>
+      <div class="room"><div class="pic">🖥️</div><div><h3>Media Room</h3><p>Seats 6 · 55″ screen · HDMI and USB-C</p></div><span class="tag">1 slot free Friday</span></div>
+      <div class="room"><div class="pic">🧩</div><div><h3>Group Room</h3><p>Seats 10 · whiteboard walls</p></div><span class="tag">Fully booked Friday</span></div>
+    </div>
+  </section>
+  <form id="booking" onsubmit="event.preventDefault(); document.getElementById('done').style.display='block';">
+    <h2>Your booking</h2>
+    <label for="name">Full name</label>
+    <input id="name" name="name" autocomplete="off">
+    <label for="email">Email</label>
+    <input id="email" name="email" type="email" autocomplete="off">
+    <label for="room">Room</label>
+    <select id="room" name="room">
+      <option value="">Choose a room…</option>
+      <option value="quiet">Quiet Room</option>
+      <option value="media">Media Room</option>
+      <option value="group">Group Room</option>
+    </select>
+    <div class="row">
+      <div><label for="day">Day</label>
+        <select id="day" name="day"><option value="">Choose…</option><option>Thursday</option><option>Friday</option><option>Saturday</option></select></div>
+      <div><label for="time">Start time</label>
+        <select id="time" name="time"><option value="">Choose…</option><option>10:00</option><option>12:00</option><option>14:00</option><option>16:00</option></select></div>
+    </div>
+    <label class="check"><input id="rules" type="checkbox"> I agree to the room rules</label>
+    <button type="submit">Request booking</button>
+    <div id="done">Booking requested. We'll email you a confirmation.</div>
+    <p class="note">Library card holders only. Cancel any time from My account.</p>
+  </form>
+</main>
+</body>
+</html>
