@@ -35,7 +35,7 @@ import tempfile
 import threading
 import time
 
-VERSION = "0.0.1"
+VERSION = "0.0.2"
 WINDOWS = os.name == "nt"
 SCRIPT_PATH = os.path.realpath(os.path.abspath(__file__))
 SCRIPT_DIR = os.path.dirname(SCRIPT_PATH)

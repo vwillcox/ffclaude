@@ -1,33 +1,39 @@
 # Changelog
 
-## Unreleased
+## 0.0.2 (2026-12-07)
 
-* macOS: the end-to-end tests now run there, and pass (45/45) in Zen 1.24.3b on macOS 27 over both link types.
-  The browser ignores `$HOME` on macOS, so the test registers a uniquely named native host and removes it afterwards.
-* Tests and the screenshot tool now also stop the copy of Zen/Firefox that macOS relaunches at startup (it used to
-  be left running).
-* `install.py --package-only` builds `dist/ffclaude.xpi` without installing anything.
-* `install.py --diagnose` prints what a bug report needs (versions, OS, browsers, native-host registration,
-  Claude Code and MCP status, whether a browser is connected) without changing anything, and shows the home
-  folder as `~`.
-* Browsers: the end-to-end suite now also passes on Linux in Firefox 161 (loaded as a temporary add-on), Firefox
-  Developer Edition 162, Nightly 164, ESR 153.8, LibreWolf 161.0.1, Floorp 12.21.4 and Waterfox 153.9.
-  Regular Firefox still won't install the unsigned add-on permanently.
-* Tests: `tests/e2e.py --temporary-addon` loads the add-on through Marionette for regular Firefox, and
-  `--with-claude` now finds `claude` the way the sidebar does (it no longer has to be on `PATH`).
-  CI runs the end-to-end suite in Firefox, ESR and Developer Edition as well as Zen.
+### Highlights
+
+* **Signed by Mozilla.** Release downloads (`ffclaude-<version>.xpi` on the GitHub release) are signed through
+  addons.mozilla.org, so they install in **regular Firefox** as well as Zen and the other Firefox-based browsers,
+  with no `about:config` change. Copies installed from a release update themselves.
+* **Many more browsers tested.** The end-to-end suite (every tool, in a real browser) passes on Linux in Firefox 161,
+  Firefox Developer Edition 162, Nightly 164, ESR 153.8, LibreWolf 161.0.1, Floorp 12.21.4 and Waterfox 153.9,
+  as well as Zen. CI now runs it in Zen, Firefox, Firefox ESR and Firefox Developer Edition.
+* **macOS:** installed and used by hand in Zen 1.24.3b on macOS 27 (the sidebar chat works), and the end-to-end
+  suite passes there.
+* **`install.py --diagnose`** prints what a bug report needs (versions, OS, browsers, native-host registration,
+  Claude Code and MCP status, whether a browser is connected). It changes nothing and shows your home folder as `~`.
+
+### Fixes
+
+* **Installer (Linux):** the native host is now always registered in `~/.mozilla/native-messaging-hosts`. Where the
+  browser keeps its profile under `~/.config` (fresh installs of current Firefox, Zen and Floorp), the installer
+  used to write only to `~/.config/mozilla`, which no browser reads, so the add-on couldn't reach the bridge. It
+  also registers for Waterfox now (`~/.waterfox`), and never creates `~/.zen` or `~/.floorp`, because Zen and
+  Floorp switch to a new, empty profile when those folders appear. Each rule was checked by running the browsers.
+
+### For contributors
+
 * GitHub: detailed bug report and compatibility report forms, and Discussions (Q&A, Ideas, Show and tell).
-* **Installer fix (Linux):** the native host is now always registered in `~/.mozilla/native-messaging-hosts`.
-  On systems where the browser keeps its profile under `~/.config` (fresh installs of current Firefox, Zen and
-  Floorp), the installer used to write only to `~/.config/mozilla`, which no browser reads, so the add-on couldn't
-  reach the bridge. Also registers for Waterfox (`~/.waterfox`), and never creates `~/.zen` or `~/.floorp`: Zen
-  and Floorp switch to a new, empty profile when those folders appear. All of this was checked by running each
-  browser.
-* macOS: installed and used by hand in Zen 1.24.3b; the sidebar chat works.
-* Releases: pushing a version tag runs every test, has addons.mozilla.org sign the add-on (unlisted, free) and
-  publishes a GitHub release with the signed `.xpi`, which installs in regular Firefox too. The add-on now has an
-  `update_url`, so copies installed from a release update themselves. `tools/release.py bump X.Y.Z` keeps the
-  version numbers in step. See `docs/RELEASING.md`.
+* Releases are automated: pushing a version tag runs every test, has addons.mozilla.org sign the add-on (unlisted)
+  and publishes the GitHub release. `tools/release.py bump X.Y.Z` keeps the version numbers in step. See
+  `docs/RELEASING.md`.
+* `install.py --package-only` builds `dist/ffclaude.xpi` without installing anything.
+* `tests/e2e.py` runs on macOS (the browser there ignores `$HOME`, so it registers a uniquely named native host
+  and removes it afterwards), loads the add-on through Marionette for regular Firefox (`--temporary-addon`), and
+  with `--with-claude` finds `claude` the way the sidebar does. Tests and the screenshot tool also stop the copy
+  of the browser that macOS relaunches at startup.
 
 ## 0.0.1 (2026-12-07)
 

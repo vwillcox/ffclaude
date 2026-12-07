@@ -2,7 +2,7 @@
   "manifest_version": 2,
   "name": "ffclaude – Claude browser agent (unofficial)",
   "short_name": "ffclaude",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Lets Claude see and act on web pages in Firefox/Zen: a sidebar chat that runs on your Claude Code login, and a bridge so Claude Code in the terminal can drive the browser.",
   "browser_specific_settings": {
     "gecko": {

@@ -1,7 +1,7 @@
 # ffclaude: Claude in your Firefox-based browser
 
 [![tests](https://github.com/vwillcox/ffclaude/actions/workflows/tests.yml/badge.svg)](https://github.com/vwillcox/ffclaude/actions/workflows/tests.yml)
-![version](https://img.shields.io/badge/version-0.0.1-orange)
+![version](https://img.shields.io/badge/version-0.0.2-orange)
 ![status](https://img.shields.io/badge/status-early%20preview-yellow)
 [![license](https://img.shields.io/badge/license-MPL--2.0-blue)](LICENSE)
 
@@ -19,7 +19,7 @@ and your Claude login, so it uses your Pro/Max plan rather than pay-per-token AP
 ![Claude Code filling in a form in Zen, with the orange "Claude Code" tab group and the on-page Stop button](docs/screenshots/claude-code.png)
 
 > [!IMPORTANT]
-> **ffclaude 0.0.1 is an early preview.** Read [Known issues](#known-issues-and-limitations) before you install it. In short:
+> **ffclaude 0.0.2 is an early preview.** Read [Known issues](#known-issues-and-limitations) before you install it. In short:
 > * The add-on is **not signed by Mozilla**. You have to allow unsigned add-ons, which **regular Firefox doesn't allow**.
 > * Day-to-day use has been in **Zen on Linux**, and the sidebar has been used by hand in **Zen on macOS**. The automated end-to-end tests (every tool, in a real browser) also
 >   pass in Zen on macOS, and on Linux in Firefox, Firefox Developer Edition, Nightly, ESR, LibreWolf, Floorp and
