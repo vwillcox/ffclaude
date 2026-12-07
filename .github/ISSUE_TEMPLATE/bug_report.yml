@@ -1,41 +1,247 @@
-name: Bug report
-description: Something doesn't work as described in the README
-labels: [bug]
+name: 🐞 Bug report
+description: Something doesn't work as the README describes.
+title: "[Bug] "
+labels: [bug, needs triage]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. The more of this form you fill in, the faster it can be fixed:
+        ffclaude runs across a browser, an add-on, a native host, Python and Claude Code, so the details matter.
+
+        * **Security problem?** Please don't post it here: [report it privately](https://github.com/vwillcox/ffclaude/security/advisories/new).
+        * **A question, or "how do I…"?** Ask in [Discussions → Q&A](https://github.com/vwillcox/ffclaude/discussions/categories/q-a).
+        * **An idea or feature request?** Post it in [Discussions → Ideas](https://github.com/vwillcox/ffclaude/discussions/categories/ideas).
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Before you start
+      options:
+        - label: I searched the [existing issues](https://github.com/vwillcox/ffclaude/issues?q=is%3Aissue) and this isn't one of them.
+          required: true
+        - label: I read the README's [Known issues](https://github.com/vwillcox/ffclaude#known-issues-and-limitations) and [Troubleshooting](https://github.com/vwillcox/ffclaude#troubleshooting) sections.
+          required: true
+        - label: I'm on the latest release (or `main`), and I re-ran `install.py` and reloaded the add-on after updating.
+          required: false
+
   - type: textarea
     id: what
     attributes:
       label: What happened?
-      description: What you did, what you expected, and what happened instead.
+      description: A clear description of the problem. Include the exact error message if there was one.
+      placeholder: When I ask Claude Code to click the "Sign in" button, the tool returns "…" and nothing happens on the page.
     validations:
       required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Numbered steps from a fresh start. If a particular prompt to Claude triggers it, include the prompt.
+      placeholder: |
+        1. Start Zen with the add-on enabled
+        2. In Claude Code, ask: "open example.com and click the More information link"
+        3. …
+    validations:
+      required: true
+
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: How often does it happen?
+      options:
+        - Every time
+        - Often
+        - Sometimes
+        - It happened once
+    validations:
+      required: true
+
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part of ffclaude?
+      multiple: true
+      options:
+        - Installer (install.py)
+        - Installing or enabling the add-on in the browser
+        - Claude Code in a terminal (MCP tools)
+        - Sidebar chat
+        - Per-site permission prompts
+        - Claude's tabs / tab groups
+        - Stop button / on-page indicator
+        - Screenshots or zoom
+        - Documentation
+        - Not sure
+    validations:
+      required: true
+
+  - type: dropdown
+    id: tools
+    attributes:
+      label: Which browser tools were involved? (if any)
+      multiple: true
+      options:
+        - tabs_context / tabs_create / tabs_close
+        - navigate
+        - computer → screenshot / zoom
+        - computer → click (left / right / double / triple / hover)
+        - computer → type / key
+        - computer → scroll / scroll_to / drag
+        - read_page / find / get_page_text
+        - form_input
+        - javascript_tool
+        - read_console_messages / read_network_requests
+        - file_upload
+        - resize_window
+        - None / not sure
+
+  - type: input
+    id: site
+    attributes:
+      label: The page or site
+      description: A public URL that shows the problem, or the kind of page if it's private (for example "a React app with a canvas editor", "a page inside an iframe", "a site with a strict Content-Security-Policy").
+      placeholder: https://example.com/form, or "private intranet page with shadow DOM"
+
+  - type: markdown
+    attributes:
+      value: "## Your setup"
+
   - type: dropdown
     id: os
     attributes:
       label: Operating system
-      options: [Linux, macOS, Windows, Other]
+      options:
+        - Linux
+        - macOS
+        - Windows
+        - Other (BSD, …)
     validations:
       required: true
-  - type: input
+
+  - type: dropdown
     id: browser
     attributes:
-      label: Browser and version
-      placeholder: "e.g. Zen 1.25.1b (Flatpak / tarball / AppImage / distro package), Firefox Developer Edition 161"
+      label: Browser
+      options:
+        - Zen
+        - Firefox (release)
+        - Firefox Developer Edition
+        - Firefox Nightly
+        - Firefox ESR
+        - LibreWolf
+        - Floorp
+        - Waterfox
+        - Other (say which below)
     validations:
       required: true
+
   - type: input
-    id: versions
+    id: browser-version
     attributes:
-      label: ffclaude, Claude Code and Python versions
-      placeholder: "e.g. ffclaude 0.0.1, Claude Code 2.1.337 (claude --version), Python 3.13"
+      label: Browser version
+      description: From the browser's About window, or `about:support`.
+      placeholder: e.g. Zen 1.25.1b, Firefox 161.0.1
+    validations:
+      required: true
+
   - type: dropdown
-    id: part
+    id: browser-install
     attributes:
-      label: Which part?
-      options: [Installer, Claude Code (terminal) tools, Sidebar chat, Tab groups / Stop button, Other]
+      label: How is the browser installed?
+      options:
+        - Distro package (pacman, apt, dnf, zypper, …)
+        - Official download (tarball, .dmg, Windows installer)
+        - Homebrew
+        - AppImage
+        - Flatpak (not supported, see README)
+        - Snap (not supported, see README)
+        - Other / not sure
+    validations:
+      required: true
+
+  - type: dropdown
+    id: addon-install
+    attributes:
+      label: How did you install the add-on?
+      options:
+        - about:addons → Install Add-on From File (unsigned add-ons allowed)
+        - about:debugging → Load Temporary Add-on
+        - A copy I signed myself
+        - Other
+    validations:
+      required: true
+
   - type: textarea
-    id: log
+    id: diagnostics
     attributes:
-      label: Log lines
-      description: The relevant lines of bridge.log (~/.cache/ffclaude/bridge.log, or %LOCALAPPDATA%\ffclaude\cache\bridge.log on Windows) and any errors from the Browser Console (Ctrl+Shift+J). Check them for anything private first.
+      label: Diagnostics
+      description: |
+        From your ffclaude folder, run **`python3 install.py --diagnose`** (Windows: **`py install.py --diagnose`**) and paste the whole output.
+        It shows versions, how the native host is registered and whether the browser is connected. It changes nothing,
+        and shows your home folder as `~`.
       render: text
+    validations:
+      required: true
+
+  - type: markdown
+    attributes:
+      value: |
+        ## Logs
+
+        Logs make most bugs much quicker to fix. **Check them for anything private before posting** (page addresses,
+        names, email addresses, tokens) and replace it with `…`.
+
+  - type: textarea
+    id: bridge-log
+    attributes:
+      label: Bridge log
+      description: |
+        The lines around the problem from `bridge.log` (`--diagnose` above prints its exact location):
+        * Linux and macOS: `~/.cache/ffclaude/bridge.log` (or under `$XDG_CACHE_HOME` if you set it)
+        * Windows: `%LOCALAPPDATA%\ffclaude\cache\bridge.log`
+      render: text
+
+  - type: textarea
+    id: addon-console
+    attributes:
+      label: Add-on console
+      description: |
+        Errors from the add-on itself: open `about:debugging#/runtime/this-firefox`, find **ffclaude**, click **Inspect**, and look at the **Console** tab.
+        For problems inside a page, also check the page's own console (F12).
+      render: text
+
+  - type: textarea
+    id: claude-output
+    attributes:
+      label: What Claude Code showed
+      description: For terminal (MCP) problems, the tool call and the result or error Claude Code showed. For sidebar problems, the error in the sidebar.
+      render: text
+
+  - type: textarea
+    id: media
+    attributes:
+      label: Screenshots or a recording
+      description: Drag images or a short video here, if they help.
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Workarounds you found, other add-ons that might interfere (privacy, script blockers, …), changes to `about:config`, a different setup where it works…
+
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy check
+      options:
+        - label: I checked everything above (logs, screenshots, URLs) for private information.
+          required: true

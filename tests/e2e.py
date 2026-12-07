@@ -10,6 +10,8 @@ Claude Code configuration are not touched.
     python3 tests/e2e.py --with-claude   # also let a real `claude -p` (your login, Haiku) drive the browser
     python3 tests/e2e.py --keep          # keep the temp dir and print its path
     python3 tests/e2e.py --transport tcp # use the localhost-TCP link that Windows uses
+    python3 tests/e2e.py --browser ~/firefox/firefox --temporary-addon
+                                         # regular Firefox: load the unsigned add-on like about:debugging does
 
 Runs on Linux and macOS. On macOS the browser ignores $HOME, so the test briefly registers a uniquely named
 native host (ffclaude_e2e_<pid>) in ~/Library/Application Support/Mozilla and removes it afterwards. On Windows
@@ -166,11 +168,12 @@ def find_browser(explicit):
     sys.exit("No Zen/Firefox binary found; pass --browser (release Firefox won't load the unsigned add-on)")
 
 
-def build_profile(tmp, host_name=HOST_NAME):
-    """A fresh profile with the add-on installed; host_name replaces the native host it connects to."""
+def build_profile(tmp, host_name=HOST_NAME, xpi=None):
+    """A fresh profile with the add-on installed; host_name replaces the native host it connects to. With
+    xpi, the add-on is written there instead of into the profile (for a temporary install)."""
     profile = os.path.join(tmp, "profile")
     os.makedirs(os.path.join(profile, "extensions"))
-    xpi = os.path.join(profile, "extensions", f"{EXT_ID}.xpi")
+    xpi = xpi or os.path.join(profile, "extensions", f"{EXT_ID}.xpi")
     with zipfile.ZipFile(xpi, "w", zipfile.ZIP_DEFLATED) as z:
         for base, _dirs, files in os.walk(EXT_DIR):
             for name in files:
@@ -205,7 +208,9 @@ def install_native_manifest(home, tmp, host_name=HOST_NAME):
     if MACOS:
         dirs = [os.path.join(os.path.expanduser("~"), "Library", "Application Support", "Mozilla", "NativeMessagingHosts")]
     else:
-        dirs = [os.path.join(home, d) for d in (".mozilla/native-messaging-hosts", ".zen/native-messaging-hosts")]
+        # Firefox and Zen read ~/.mozilla; some forks patch in their own folder.
+        dirs = [os.path.join(home, d, "native-messaging-hosts")
+                for d in (".mozilla", ".zen", ".librewolf", ".floorp", ".waterfox")]
     outside = []
     for full in dirs:
         missing = []
@@ -463,21 +468,27 @@ def run_tool_checks(mcp, base, tmp, r):
 
 def run_claude_check(base, runtime, r):
     print("\n== Real Claude Code (your login, Haiku) driving the browser")
-    claude = shutil.which("claude")
+    # Find claude the way the sidebar does: claude_path from ffclaude's config, then PATH, then the usual install
+    # folders. (~/.local/bin, where Claude Code installs itself, often isn't on PATH, e.g. in macOS Terminal.)
+    sys.path.insert(0, os.path.dirname(BRIDGE))
+    sys.dont_write_bytecode = True
+    import ffclaude_bridge
+    claude, claude_env, error = ffclaude_bridge.resolve_claude()
     if not claude:
-        r.check("claude CLI available", False, "claude not on PATH")
+        r.check("claude CLI available", False, error)
         return
+    print(f"       using {claude}")
     mcp_config = {"mcpServers": {"browser": {"type": "stdio", "command": sys.executable, "args": [BRIDGE, "mcp"],
                                              "env": {"XDG_RUNTIME_DIR": runtime}}}}
     prompt = (f"Use the browser tools. Open {base}/e2e_page.html in a new tab, click the 'Increment counter' button "
               "exactly twice, then read the page and reply with one line: the main heading text and the counter value shown "
               "on the page, formatted as 'HEADING | COUNT'. Close the tab when done.")
     workdir = tempfile.mkdtemp(prefix="ffclaude-e2e-claude-")
-    cmd = [claude, "-p", prompt, "--output-format", "json", "--tools", "", "--setting-sources", "", "--strict-mcp-config",
+    cmd = [*ffclaude_bridge.claude_command(claude, claude_env), "-p", prompt, "--output-format", "json", "--tools", "", "--setting-sources", "", "--strict-mcp-config",
            "--mcp-config", json.dumps(mcp_config), "--allowedTools", "mcp__browser", "--permission-mode", "dontAsk",
            "--model", "haiku", "--no-session-persistence"]
     try:
-        out = subprocess.run(cmd, capture_output=True, text=True, timeout=300, cwd=workdir)
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=300, cwd=workdir, env=claude_env)
     except subprocess.TimeoutExpired:
         r.check("claude -p finished", False, "timed out")
         return
@@ -498,6 +509,9 @@ def main():
     ap.add_argument("--browser")
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("--with-claude", action="store_true")
+    ap.add_argument("--temporary-addon", action="store_true",
+                    help="load the add-on as a temporary add-on through Marionette (for regular Firefox, which "
+                         "refuses unsigned add-ons)")
     ap.add_argument("--transport", choices=["auto", "tcp"], default="auto",
                     help="tcp: link the MCP server and native host over localhost TCP, as on Windows")
     args = ap.parse_args()
@@ -509,7 +523,14 @@ def main():
     os.makedirs(home)
     os.makedirs(runtime, mode=0o700)
     host_name = f"ffclaude_e2e_{os.getpid()}" if MACOS else HOST_NAME
-    profile = build_profile(tmp, host_name)
+    xpi = os.path.join(tmp, "ffclaude-test.xpi") if args.temporary_addon else None
+    profile = build_profile(tmp, host_name, xpi)
+    mport = None
+    if args.temporary_addon:
+        from marionette_client import free_port
+        mport = free_port()
+        with open(os.path.join(profile, "user.js"), "a") as f:
+            f.write(f'user_pref("marionette.port", {mport});\n')
     outside = install_native_manifest(home, tmp, host_name)
     srv, base = start_server()
     print(f"browser: {browser}\ntemp:    {tmp}\nserver:  {base}")
@@ -519,12 +540,18 @@ def main():
                MOZ_HEADLESS_HEIGHT="900")
     if args.transport == "tcp":
         env["FFCLAUDE_TRANSPORT"] = "tcp"
-    zen = subprocess.Popen([browser, "--headless", "--no-remote", "--profile", profile, "about:blank"], env=env,
+    extra = ["--marionette"] if args.temporary_addon else []
+    zen = subprocess.Popen([browser, "--headless", "--no-remote", *extra, "--profile", profile, "about:blank"], env=env,
                            stdout=subprocess.DEVNULL, stderr=open(os.path.join(tmp, "browser.log"), "w"),
                            start_new_session=True)
     r = Results()
     mcp = None
+    marionette = None
     try:
+        if args.temporary_addon:
+            from marionette_client import Marionette
+            marionette = Marionette(mport, chrome=False)
+            r.check("the add-on loads as a temporary add-on", marionette.install_addon(xpi) == EXT_ID)
         sock = wait_for_socket(runtime)
         if not r.check("browser started the extension and its native host", sock is not None,
                        f"no socket in {runtime}/ffclaude; see {tmp}/browser.log and {home}/.cache/ffclaude/bridge.log"):

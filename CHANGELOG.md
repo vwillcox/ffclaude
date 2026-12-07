@@ -7,6 +7,16 @@
 * Tests and the screenshot tool now also stop the copy of Zen/Firefox that macOS relaunches at startup (it used to
   be left running).
 * `install.py --package-only` builds `dist/ffclaude.xpi` without installing anything.
+* `install.py --diagnose` prints what a bug report needs (versions, OS, browsers, native-host registration,
+  Claude Code and MCP status, whether a browser is connected) without changing anything, and shows the home
+  folder as `~`.
+* Browsers: the end-to-end suite now also passes on Linux in Firefox 161 (loaded as a temporary add-on), Firefox
+  Developer Edition 162, Nightly 164, ESR 153.8, LibreWolf 161.0.1, Floorp 12.21.4 and Waterfox 153.9.
+  Regular Firefox still won't install the unsigned add-on permanently.
+* Tests: `tests/e2e.py --temporary-addon` loads the add-on through Marionette for regular Firefox, and
+  `--with-claude` now finds `claude` the way the sidebar does (it no longer has to be on `PATH`).
+  CI runs the end-to-end suite in Firefox, ESR and Developer Edition as well as Zen.
+* GitHub: detailed bug report and compatibility report forms, and Discussions (Q&A, Ideas, Show and tell).
 
 ## 0.0.1 (2026-12-07)
 

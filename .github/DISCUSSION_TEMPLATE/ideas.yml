@@ -1,0 +1,53 @@
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ideas are welcome, big or small. Describing the **problem** first helps: there may be a simpler way to solve
+        it than the first one that comes to mind. Upvote ideas you'd like to see, and add your use case in a comment.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do that ffclaude makes hard or impossible today?
+      placeholder: When Claude fills in long forms, I can't see which field it's working on…
+    validations:
+      required: true
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How you'd like it to work. Mock-ups and examples from other tools are welcome.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part would it change?
+      multiple: true
+      options:
+        - Browser tools (what Claude can do in a page)
+        - Claude Code in a terminal (MCP)
+        - Sidebar chat
+        - Safety and permissions
+        - Tabs and tab groups
+        - Installation and setup
+        - Support for another browser or OS
+        - Documentation
+        - Something else
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives and workarounds
+      description: Anything you do today instead, or other ways it could be solved.
+
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Helping out
+      options:
+        - label: I'd be willing to help build or test this.

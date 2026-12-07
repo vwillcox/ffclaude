@@ -63,3 +63,33 @@ jobs:
         run: python tests/e2e.py --browser "$ZEN_BIN"
       - name: e2e over localhost TCP (the Windows transport)
         run: python tests/e2e.py --browser "$ZEN_BIN" --transport tcp
+
+  e2e-firefox:
+    name: end-to-end · headless ${{ matrix.name }} (Linux)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Firefox
+            product: firefox-latest-ssl
+            args: --temporary-addon  # release Firefox refuses unsigned add-ons; load it like about:debugging
+          - name: Firefox ESR
+            product: firefox-esr-latest-ssl
+            args: ""
+          - name: Firefox Developer Edition
+            product: firefox-devedition-latest-ssl
+            args: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Download ${{ matrix.name }}
+        run: |
+          curl -fsSL -o firefox.tar "https://download.mozilla.org/?product=${{ matrix.product }}&os=linux64&lang=en-US"
+          mkdir -p "$RUNNER_TEMP/ff" && tar -xf firefox.tar -C "$RUNNER_TEMP/ff"
+          echo "FF_BIN=$RUNNER_TEMP/ff/firefox/firefox" >> "$GITHUB_ENV"
+          grep -m1 '^Version=' "$RUNNER_TEMP/ff/firefox/application.ini"
+      - name: e2e
+        run: python tests/e2e.py --browser "$FF_BIN" ${{ matrix.args }}

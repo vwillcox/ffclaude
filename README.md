@@ -21,9 +21,9 @@ and your Claude login, so it uses your Pro/Max plan rather than pay-per-token AP
 > [!IMPORTANT]
 > **ffclaude 0.0.1 is an early preview.** Read [Known issues](#known-issues-and-limitations) before you install it. In short:
 > * The add-on is **not signed by Mozilla**. You have to allow unsigned add-ons, which **regular Firefox doesn't allow**.
-> * It has been **tested in Zen on Linux and macOS**: not in standard Firefox, and not on Windows. On macOS the
->   automated end-to-end tests pass in a real Zen, but nobody has used the sidebar or Claude Code there by hand yet.
->   Windows passes the automated tests but hasn't been tried in a browser.
+> * Day-to-day use has been in **Zen on Linux**. The automated end-to-end tests (every tool, in a real browser) also
+>   pass in Zen on macOS, and on Linux in Firefox, Firefox Developer Edition, Nightly, ESR, LibreWolf, Floorp and
+>   Waterfox. Windows passes the unit tests but hasn't been tried in a browser.
 >
 > This is an independent project. Anthropic didn't make it and doesn't support it.
 
@@ -43,6 +43,7 @@ and your Claude login, so it uses your Pro/Max plan rather than pay-per-token AP
 * [Configuration](#configuration)
 * [Troubleshooting](#troubleshooting)
 * [Uninstall](#uninstall)
+* [Getting help, ideas and bug reports](#getting-help-ideas-and-bug-reports)
 * [Development](#development)
 * [License](#license)
 
@@ -65,8 +66,9 @@ All four come from Zen 1.25 on Linux and show a real session (the sidebar chat u
 | **Zen** (Linux) | ✅ Tested: Zen 1.25.1b (Firefox 161 base), Claude Code 2.1.337 |
 | **Zen** (macOS) | ✅ End-to-end suite passes: Zen 1.24.3b, macOS 27, Apple silicon. Not yet used by hand |
 | **Zen** (Windows) | 🟡 Should work; not tried yet |
-| **Firefox Developer Edition / Nightly / ESR, LibreWolf, Floorp** | 🟡 Should work (they allow unsigned add-ons); not tried yet |
-| **Firefox (regular release)** | ⚠️ Won't install an unsigned add-on. Load it temporarily from `about:debugging` (it's gone after a restart), or [sign it yourself](#the-add-on-isnt-signed) |
+| **Firefox Developer Edition, Nightly, ESR** (Linux) | ✅ End-to-end suite passes: Developer Edition 162, Nightly 164, ESR 153.8 |
+| **LibreWolf, Floorp, Waterfox** (Linux) | ✅ End-to-end suite passes: LibreWolf 161.0.1, Floorp 12.21.4, Waterfox 153.9 |
+| **Firefox (regular release)** | ⚠️ Works (end-to-end suite passes in Firefox 161), but it won't install an unsigned add-on: load it temporarily from `about:debugging` after each restart, or [sign it yourself](#the-add-on-isnt-signed) |
 | **Flatpak / Snap browsers** | ⚠️ The sandbox gets in the way. See [Flatpak and Snap browsers](#flatpak-and-snap-browsers) |
 | **Linux** (any distribution) | ✅ Tested on Arch Linux; nothing is distribution-specific |
 | **macOS** | ✅ End-to-end suite passes with a real Zen; installer and unit tests pass in CI |
@@ -76,7 +78,12 @@ All four come from Zen 1.25 on Linux and show a real session (the sidebar chat u
 You also need **Python 3.9+** (standard library only, nothing to `pip install`), **Claude Code** installed
 and logged in (`claude` works in a terminal), and a browser based on **Firefox 142 or newer**.
 
-If you try it somewhere marked 🟡, please [open an issue](https://github.com/vwillcox/ffclaude/issues) and say how it went.
+For every browser except Firefox's regular release, first [allow unsigned add-ons](#3-allow-unsigned-add-ons).
+"End-to-end suite passes" means `tests/e2e.py` drove every tool in that browser; day-to-day use has mostly been in Zen.
+
+If you try it somewhere marked 🟡, or in a browser that isn't listed, please
+[send a compatibility report](https://github.com/vwillcox/ffclaude/issues/new?template=compatibility_report.yml),
+even if everything works.
 
 ## Install
 
@@ -109,8 +116,8 @@ The installer only touches your user account (no admin rights) and is safe to ru
 ### 3. Allow unsigned add-ons
 
 Open `about:config` in the browser, accept the warning, search for `xpinstall.signatures.required` and set it to
-**`false`**. Zen, Firefox Developer Edition, Nightly, ESR and LibreWolf respect this setting; regular Firefox
-ignores it ([why, and what else you can do](#the-add-on-isnt-signed)).
+**`false`**. Zen, Firefox Developer Edition, Nightly, ESR, LibreWolf, Floorp and Waterfox respect this setting;
+regular Firefox ignores it ([why, and what else you can do](#the-add-on-isnt-signed)).
 
 ### 4. Install the add-on
 
@@ -217,8 +224,10 @@ Found a security problem? Please see [SECURITY.md](SECURITY.md).
 ### The add-on isn't signed
 
 Mozilla only lets unsigned add-ons into browsers that allow it (`xpinstall.signatures.required = false`): Zen,
-Firefox Developer Edition, Nightly, ESR, unbranded builds and LibreWolf. **Regular Firefox refuses them.** Your
-options there:
+Firefox Developer Edition, Nightly, ESR, unbranded builds, LibreWolf, Floorp and Waterfox. **Regular Firefox refuses
+them**, whatever that setting says (checked in Firefox 161: the add-on never starts). Everything works once it's
+loaded, though: the full end-to-end suite passes in Firefox 161 with the add-on loaded temporarily. Your options
+there:
 
 * load it for the current session from `about:debugging` → *This Firefox* → *Load Temporary Add-on…* →
   `extension/manifest.json` (it's removed when Firefox restarts);
@@ -229,12 +238,18 @@ options there:
 
 A signed release may come later. It isn't on addons.mozilla.org yet.
 
-### Only tested in Zen
+### Mostly used in Zen
 
-Version 0.0.1 was developed and tested in **Zen 1.25.1b on Linux** (Arch), and its end-to-end tests pass in
-**Zen 1.24.3b on macOS 27** (Apple silicon). Firefox's extension APIs are the same, so other Firefox-based browsers
-*should* work, but nobody has tried them yet. Zen behaviour that ffclaude
-already allows for:
+ffclaude was developed and is used day to day in **Zen 1.25.1b on Linux** (Arch). Its end-to-end tests, which drive
+every tool in a real browser, also pass in:
+
+* **Linux:** Firefox 161.0.1 (as a temporary add-on), Firefox Developer Edition 162, Nightly 164, ESR 153.8,
+  LibreWolf 161.0.1, Floorp 12.21.4 and Waterfox 153.9;
+* **macOS 27** (Apple silicon): Zen 1.24.3b.
+
+The tests don't cover a browser's own look and feel (for example how it shows tab groups), so small differences are
+possible: [compatibility reports](https://github.com/vwillcox/ffclaude/issues/new?template=compatibility_report.yml)
+are very welcome. Zen behaviour that ffclaude already allows for:
 
 * Zen opens links from other apps in a "Little Zen" window. ffclaude never puts Claude's tabs there.
 * Zen turns Firefox's tab groups off by default, but the add-on API still works and Zen shows the groups as labels in
@@ -303,6 +318,10 @@ The `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME` and `XDG_RUNTIME_DIR` v
 
 ## Troubleshooting
 
+Start with **`python3 install.py --diagnose`** (Windows: `py install.py --diagnose`). It changes nothing and prints
+your versions, where the native host is registered (and whether that registration points at this folder), whether
+Claude Code has the `zen-browser` server, and whether a browser is connected to the bridge right now.
+
 * **The sidebar says the bridge isn't connected.** Run the installer again, then restart the browser. Check the
   bridge log (see above) and the Browser Console (Ctrl+Shift+J).
 * **Claude Code says it can't reach the browser.** The browser must be running with the add-on enabled.
@@ -314,8 +333,7 @@ The `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME` and `XDG_RUNTIME_DIR` v
 * **Clicks or typing do nothing on a site.** See [Input is simulated](#input-is-simulated). Try asking Claude to use
   `form_input`, keyboard actions or `javascript_tool` instead.
 
-Still stuck? [Open an issue](https://github.com/vwillcox/ffclaude/issues/new/choose) with your OS, browser and
-version, and the relevant lines of `bridge.log`.
+Still stuck? See [Getting help](#getting-help-ideas-and-bug-reports).
 
 ## Uninstall
 
@@ -325,6 +343,20 @@ python3 install.py --uninstall        # Windows: py install.py --uninstall
 
 This removes the native-messaging registration and the Claude Code MCP server. Then remove the add-on in
 `about:addons`. Your settings and logs stay in the config and cache folders until you delete them.
+
+## Getting help, ideas and bug reports
+
+| You want to… | Go to |
+|---|---|
+| ask a question or get help setting up | [Discussions → Q&A](https://github.com/vwillcox/ffclaude/discussions/categories/q-a) |
+| suggest a feature or talk through an idea | [Discussions → Ideas](https://github.com/vwillcox/ffclaude/discussions/categories/ideas) |
+| show a workflow or prompt that works well | [Discussions → Show and tell](https://github.com/vwillcox/ffclaude/discussions/categories/show-and-tell) |
+| report something that's broken | [Bug report](https://github.com/vwillcox/ffclaude/issues/new?template=bug_report.yml) |
+| say how it works in your browser or OS | [Compatibility report](https://github.com/vwillcox/ffclaude/issues/new?template=compatibility_report.yml) (successes too!) |
+| report a security problem | [privately, through a security advisory](https://github.com/vwillcox/ffclaude/security/advisories/new) (see [SECURITY.md](SECURITY.md)) |
+
+Bug reports ask for the output of `python3 install.py --diagnose`, the browser and how it's installed, and the
+relevant log lines. Please check logs and screenshots for anything private before posting them.
 
 ## Development
 
@@ -349,6 +381,8 @@ python3 -m unittest tests/test_portable.py   # host + MCP server round trip, eve
 python3 -m unittest tests/test_bridge.py     # bridge, MCP server and chat runner in depth (Linux, macOS)
 python3 tests/e2e.py                         # real headless Zen + add-on + bridge, through MCP (~1 min; Linux, macOS)
 python3 tests/e2e.py --transport tcp         # the same over the Windows-style TCP link
+python3 tests/e2e.py --browser /path/to/librewolf   # any other Firefox-based browser
+python3 tests/e2e.py --browser /path/to/firefox --temporary-addon  # regular Firefox (loads it like about:debugging)
 python3 tests/e2e.py --with-claude           # also lets a real `claude -p` (Haiku, your login) drive it
 python3 tools/screenshots.py                 # refresh the README screenshots (one Haiku request)
 ```
@@ -356,8 +390,10 @@ python3 tools/screenshots.py                 # refresh the README screenshots (o
 The end-to-end test and the screenshot script use a throwaway profile and runtime folder, so they don't touch your
 browser. (On macOS, where the browser ignores `$HOME`, the end-to-end test briefly registers a uniquely named native
 host, `ffclaude_e2e_<pid>`, in `~/Library/Application Support/Mozilla` and removes it afterwards.)
-`python3 install.py --package-only` just builds `dist/ffclaude.xpi` without installing anything. GitHub Actions runs the unit tests on Linux, macOS and Windows (Python 3.9 and 3.13), and runs the
-end-to-end test against the latest Zen on Linux.
+`python3 install.py --package-only` just builds `dist/ffclaude.xpi` without installing anything.
+
+GitHub Actions runs the unit tests on Linux, macOS and Windows (Python 3.9 and 3.13), and runs the end-to-end test
+on Linux against the latest Zen, Firefox, Firefox ESR and Firefox Developer Edition.
 
 Issues and pull requests are welcome. For bigger changes, please open an issue first.
 

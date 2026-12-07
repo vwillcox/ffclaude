@@ -1,0 +1,93 @@
+name: 🧭 Browser / OS compatibility report
+description: Tell us how ffclaude works (or doesn't) in your browser and OS, so the README's "What works where" table stays accurate.
+title: "[Compatibility] <browser> <version> on <OS>"
+labels: [compatibility]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ffclaude is only tested in a few browser and OS combinations, so reports from other setups are really useful,
+        **including "it all works"**. If something is clearly broken, please also open a bug report with the details.
+
+  - type: dropdown
+    id: result
+    attributes:
+      label: Overall result
+      options:
+        - ✅ Everything I tried works
+        - 🟡 Works, with problems (describe below)
+        - ❌ Doesn't work
+    validations:
+      required: true
+
+  - type: dropdown
+    id: browser
+    attributes:
+      label: Browser
+      options:
+        - Zen
+        - Firefox (release)
+        - Firefox Developer Edition
+        - Firefox Nightly
+        - Firefox ESR
+        - LibreWolf
+        - Floorp
+        - Waterfox
+        - Other (say which below)
+    validations:
+      required: true
+
+  - type: input
+    id: browser-version
+    attributes:
+      label: Browser version and how it's installed
+      placeholder: e.g. LibreWolf 161.0.1, official tarball
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and version
+      description: Include the distribution and desktop on Linux, and the chip on macOS.
+      placeholder: e.g. Fedora 43 (GNOME, Wayland) · macOS 27 (Apple silicon) · Windows 11 24H2
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: tried
+    attributes:
+      label: What did you try?
+      options:
+        - label: "`install.py` ran without errors"
+        - label: The add-on installed and stayed enabled after a browser restart
+        - label: The sidebar shows it's connected
+        - label: Claude Code (terminal) can open a tab, read a page and click
+        - label: Claude Code can take a screenshot
+        - label: Typing and keyboard shortcuts work
+        - label: The sidebar chat answers and uses the browser tools
+        - label: Claude's tabs go into a tab group
+        - label: The Stop button stops Claude
+
+  - type: textarea
+    id: e2e
+    attributes:
+      label: End-to-end test result (optional, very helpful)
+      description: |
+        `python3 tests/e2e.py --browser /path/to/your/browser` runs a throwaway copy of the browser headless and checks
+        every tool (about a minute, Linux and macOS). For regular Firefox, add `--temporary-addon`. Paste the last lines,
+        or any `FAIL` lines.
+      render: text
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Anything that needed extra steps, behaved differently, or didn't work.
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: The output of `python3 install.py --diagnose` (Windows `py install.py --diagnose`), run while the browser is open.
+      render: text

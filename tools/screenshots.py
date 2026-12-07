@@ -11,13 +11,10 @@ Code login (model: haiku), so this needs `claude` logged in; pass --no-chat to s
 Linux only (it drives Zen's window through Marionette and uses ~/.mozilla for the native host).
 """
 import argparse
-import base64
 import http.server
-import json
 import os
 import re
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
@@ -27,98 +24,12 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 sys.dont_write_bytecode = True
-import e2e  # noqa: E402  (profile, MCP client, socket wait)
+import e2e  # noqa: E402  (profile, MCP client, socket wait, browser shutdown)
+from marionette_client import Marionette, free_port  # noqa: E402
 
 OUT = os.path.join(ROOT, "docs", "screenshots")
 DEMO = os.path.join(ROOT, "tools", "demo")
 WIDTH, HEIGHT = 1440, 900
-
-
-class Marionette:
-    """Just enough of the Marionette protocol to run chrome-context scripts and take screenshots."""
-
-    def __init__(self, port, timeout=60):
-        deadline = time.time() + timeout
-        while True:
-            try:
-                self.sock = socket.create_connection(("127.0.0.1", port), 5)
-                break
-            except OSError:
-                if time.time() > deadline:
-                    raise
-                time.sleep(0.5)
-        self.sock.settimeout(120)
-        self.buf = b""
-        self.ids = 0
-        self._recv()  # server hello
-        self.cmd("WebDriver:NewSession", {"capabilities": {}})
-        self.cmd("Marionette:SetContext", {"value": "chrome"})
-
-    def _recv(self):
-        while b":" not in self.buf:
-            self.buf += self.sock.recv(65536)
-        n, rest = self.buf.split(b":", 1)
-        n = int(n)
-        while len(rest) < n:
-            rest += self.sock.recv(1 << 20)
-        self.buf = rest[n:]
-        return json.loads(rest[:n])
-
-    def cmd(self, name, params=None):
-        self.ids += 1
-        body = json.dumps([0, self.ids, name, params or {}]).encode()
-        self.sock.sendall(str(len(body)).encode() + b":" + body)
-        while True:
-            msg = self._recv()
-            if msg[0] == 1 and msg[1] == self.ids:
-                if msg[2]:
-                    raise RuntimeError("%s: %s" % (name, msg[2].get("message")))
-                return msg[3]
-
-    def js(self, script, *args):
-        return self.cmd("WebDriver:ExecuteScript", {"script": script, "args": list(args)}).get("value")
-
-    def click(self, x, y):
-        """A trusted click at chrome-window CSS pixels (reaches remote pages and the sidebar too)."""
-        self.js("const u = window.windowUtils, r = window.devicePixelRatio;"
-                "const sx = Math.round((window.mozInnerScreenX + arguments[0]) * r);"
-                "const sy = Math.round((window.mozInnerScreenY + arguments[1]) * r);"
-                "for (const msg of [u.NATIVE_MOUSE_MESSAGE_MOVE, u.NATIVE_MOUSE_MESSAGE_BUTTON_DOWN, u.NATIVE_MOUSE_MESSAGE_BUTTON_UP])"
-                "  u.sendNativeMouseEvent(sx, sy, msg, 0, 0, document.documentElement);"
-                "return true", x, y)
-
-    def type(self, text):
-        self.js("const tip = Cc['@mozilla.org/text-input-processor;1'].createInstance(Ci.nsITextInputProcessor);"
-                "tip.beginInputTransactionForTests(window); tip.commitCompositionWith(arguments[0]); return true", text)
-
-    def key(self, key, code, key_code):
-        self.js("const tip = Cc['@mozilla.org/text-input-processor;1'].createInstance(Ci.nsITextInputProcessor);"
-                "tip.beginInputTransactionForTests(window);"
-                "const e = new KeyboardEvent('', {key: arguments[0], code: arguments[1], keyCode: arguments[2]});"
-                "tip.keydown(e); tip.keyup(e); return true", key, code, key_code)
-
-    def content(self, script, *args):
-        """Runs a script in the selected tab's page."""
-        self.cmd("Marionette:SetContext", {"value": "content"})
-        try:
-            return self.js(script, *args)
-        finally:
-            self.cmd("Marionette:SetContext", {"value": "chrome"})
-
-    def shot(self, name):
-        data = self.cmd("WebDriver:TakeScreenshot", {"full": False})["value"]
-        os.makedirs(OUT, exist_ok=True)
-        path = os.path.join(OUT, name + ".png")
-        with open(path, "wb") as f:
-            f.write(base64.b64decode(data))
-        print("  saved", os.path.relpath(path, ROOT))
-        return path
-
-
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 class DemoHandler(http.server.SimpleHTTPRequestHandler):
@@ -192,6 +103,11 @@ def main():
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+def shot(m, name):
+    path = m.shot(os.path.join(OUT, name + ".png"))
+    print("  saved", os.path.relpath(path, ROOT))
+
+
 EXT_ID = "ffclaude@ffclaude.local"
 SIDEBAR_ID = "ffclaude_ffclaude_local-sidebar-action"
 
@@ -232,13 +148,13 @@ def run(m, mcp, base, args):
     mcp.call("form_input", tabId=tab, ref=ref(outline, r'combobox "Start time"'), value="14:00")
     mcp.call("computer", tabId=tab, action="left_click", ref=ref(outline, r'checkbox "I agree to the room rules"'),
              action_summary="Ticking “I agree to the room rules”")
-    m.shot("claude-code")
+    shot(m, "claude-code")
 
     print("== The user presses Stop on the page")
     x, y = args.stop_at
     m.click(x, y)
     time.sleep(1.5)
-    m.shot("stopped")
+    shot(m, "stopped")
     m.click(x, y)  # Let Claude continue
     time.sleep(0.5)
     mcp.call("tabs_close", tabId=tab)
@@ -276,13 +192,13 @@ def chat(m, mcp, base, args):
            "box, but don't submit it yet.")
     m.key("Enter", "Enter", 13)
     time.sleep(args.prompt_wait)
-    m.shot("sidebar-permission")
+    shot(m, "sidebar-permission")
     m.key("Enter", "Enter", 13)  # "Allow once" has the focus
     done = lambda: m.content("return document.getElementById('rules').checked && "  # noqa: E731
                              "document.getElementById('time').value === '14:00'")
     print("  form filled:", wait_until(done, 180, 2))
     time.sleep(args.finish_wait)
-    m.shot("sidebar-chat")
+    shot(m, "sidebar-chat")
 
 
 if __name__ == "__main__":

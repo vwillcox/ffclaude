@@ -6,6 +6,7 @@ Install (or uninstall) ffclaude for the current user, on Linux, macOS or Windows
     py install.py                   # Windows
     python3 install.py --uninstall  # undo everything below (the add-on itself is removed in about:addons)
     python3 install.py --package-only  # just build dist/ffclaude.xpi
+    python3 install.py --diagnose      # print a report to paste into a bug report (changes nothing)
 
 What it does:
   1. packages the extension as dist/ffclaude.xpi
@@ -20,6 +21,9 @@ Running it again is safe: everything is overwritten in place. Nothing needs admi
 import argparse
 import json
 import os
+import platform
+import re
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -235,7 +239,8 @@ def install(args):
     print("""
 Next steps
   1. Let the browser install unsigned add-ons: open about:config and set
-     xpinstall.signatures.required = false   (Zen, Firefox Developer Edition/Nightly/ESR, LibreWolf)
+     xpinstall.signatures.required = false   (Zen, Firefox Developer Edition/Nightly/ESR, LibreWolf,
+     Floorp, Waterfox). Regular Firefox ignores it: there, load the add-on from about:debugging instead.
   2. Install the add-on: about:addons -> gear icon -> Install Add-on From File... -> %s
   3. Restart Claude Code sessions (or run /mcp) so they pick up the "%s" tools.
   4. Open the sidebar with the toolbar button or %s.
@@ -268,12 +273,199 @@ def uninstall(args):
     print("Remove the add-on itself in about:addons.")
 
 
+# --------------------------------------------------------------------------- diagnostics
+
+BROWSER_COMMANDS = ("zen", "zen-browser", "firefox", "firefox-developer-edition", "firefox-esr", "firefox-nightly",
+                    "librewolf", "floorp", "waterfox")
+MAC_APPS = ("Zen", "Zen Browser", "Firefox", "Firefox Developer Edition", "Firefox Nightly", "LibreWolf", "Floorp",
+            "Waterfox")
+WINDOWS_APPS = (r"Zen Browser\zen.exe", r"Mozilla Firefox\firefox.exe", r"Firefox Developer Edition\firefox.exe",
+                r"Firefox Nightly\firefox.exe", r"LibreWolf\librewolf.exe", r"Ablaze Floorp\floorp.exe",
+                r"Waterfox\waterfox.exe")
+
+
+def _browser_version(path):
+    """Name and version from the application.ini beside a browser binary, or inside a macOS .app.
+    Distro packages often install a small shell script that execs the real binary: follow that too."""
+    real = os.path.realpath(path)
+    places = [real if os.path.isdir(real) else os.path.dirname(real)]
+    try:
+        if os.path.isfile(real) and os.path.getsize(real) < 4096:
+            with open(real, encoding="utf-8") as f:
+                script = f.read()
+            places += [os.path.dirname(os.path.realpath(w)) for w in re.findall(r"(/[^\s\"';]+)", script)
+                       if os.path.isfile(w)]
+    except (OSError, UnicodeDecodeError):
+        pass
+    for here in places:
+        for ini in (os.path.join(here, "application.ini"), os.path.join(here, "Contents", "Resources", "application.ini")):
+            try:
+                with open(ini, encoding="utf-8", errors="replace") as f:
+                    fields = dict(line.strip().split("=", 1) for line in f if "=" in line)
+            except OSError:
+                continue
+            return "%s %s" % (fields.get("Name", "?"), fields.get("Version", "?"))
+    return "version unknown"
+
+
+def _browsers():
+    found = {}
+    for name in BROWSER_COMMANDS:
+        path = shutil.which(name)
+        if path:
+            found[os.path.realpath(path)] = path
+    if MACOS:
+        for root in ("/Applications", os.path.expanduser("~/Applications")):
+            for app in MAC_APPS:
+                path = os.path.join(root, app + ".app")
+                if os.path.isdir(path):
+                    found[path] = path
+    if WINDOWS:
+        for var in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+            base = os.environ.get(var)
+            for app in WINDOWS_APPS if base else ():
+                for path in (os.path.join(base, app), os.path.join(base, "Programs", app)):
+                    if os.path.isfile(path):
+                        found[path] = path
+    return ["%s (%s)" % (path, _browser_version(path)) for path in found.values()]
+
+
+def _os_summary():
+    if MACOS:
+        return "macOS %s %s" % (platform.mac_ver()[0], platform.machine())
+    if WINDOWS:
+        return "%s %s" % (platform.platform(), platform.machine())
+    distro = ""
+    try:
+        with open("/etc/os-release", encoding="utf-8") as f:
+            fields = dict(line.rstrip("\n").split("=", 1) for line in f if "=" in line)
+        distro = fields.get("PRETTY_NAME", fields.get("NAME", "")).strip('"')
+    except OSError:
+        pass
+    desktop = " ".join(filter(None, (os.environ.get("XDG_CURRENT_DESKTOP"), os.environ.get("XDG_SESSION_TYPE"))))
+    return " · ".join(filter(None, ("%s %s %s" % (platform.system(), platform.release(), platform.machine()),
+                                    distro, desktop)))
+
+
+def _command_output(command, timeout=30):
+    try:
+        r = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout,
+                           stdin=subprocess.DEVNULL, **bridge._child_options())
+        return r.returncode, r.stdout.decode("utf-8", "replace").strip()
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return None, str(e)
+
+
+def _host_registrations():
+    """(where, manifest path or None, note) for each place the browsers look for ffclaude_bridge."""
+    rows = []
+    if WINDOWS:
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, REG_KEY) as key:
+                manifest = winreg.QueryValueEx(key, "")[0]
+        except OSError:
+            return [("HKEY_CURRENT_USER\\" + REG_KEY, None, "not registered")]
+        rows.append(("HKEY_CURRENT_USER\\" + REG_KEY, manifest, ""))
+    else:
+        for d in manifest_dirs(for_install=False):
+            path = os.path.join(d, HOST_NAME + ".json")
+            rows.append((d, path if os.path.isfile(path) else None, "" if os.path.isfile(path) else "-"))
+    out = []
+    for where, manifest, note in rows:
+        if manifest:
+            try:
+                with open(manifest, encoding="utf-8") as f:
+                    m = json.load(f)
+                launcher = m.get("path", "")
+                problems = []
+                if EXT_ID not in m.get("allowed_extensions", []):
+                    problems.append("doesn't allow %s" % EXT_ID)
+                if not os.path.isfile(launcher):
+                    problems.append("launcher missing")
+                elif not WINDOWS and not os.access(launcher, os.X_OK):
+                    problems.append("launcher not executable")
+                elif os.path.realpath(launcher) != os.path.realpath(LAUNCHER):
+                    problems.append("launcher is from another copy of ffclaude")
+                note = "ok -> %s" % launcher if not problems else "PROBLEM: %s (%s)" % (", ".join(problems), launcher)
+            except (OSError, ValueError) as e:
+                note = "PROBLEM: unreadable manifest (%s)" % e
+        out.append((where, note))
+    return out
+
+
+def diagnose(_args=None):
+    """Prints what a bug report needs. Changes nothing; the home folder is shown as ~."""
+    home = os.path.expanduser("~")
+    lines = []
+
+    def row(label, value):
+        lines.append("%-18s %s" % (label, value))
+
+    version = bridge.VERSION
+    if os.path.isdir(os.path.join(ROOT, ".git")):
+        code, described = _command_output(["git", "-C", ROOT, "describe", "--tags", "--always", "--dirty"])
+        if code == 0:
+            version += " (git %s)" % described
+    row("ffclaude", version)
+    row("OS", _os_summary())
+    row("Python", "%s (%s)" % (platform.python_version(), sys.executable))
+    browsers = _browsers()
+    row("Browsers found", browsers[0] if browsers else "none on PATH (that's fine if you start yours another way)")
+    for b in browsers[1:]:
+        row("", b)
+    sandboxed = sandboxed_browsers()
+    if sandboxed:
+        row("Sandboxed", ", ".join(sandboxed) + " (Flatpak/Snap browsers can't start the native host)")
+    for where, note in _host_registrations():
+        row("Native host", "%s: %s" % (where, note))
+    claude, command = find_claude()
+    if not claude:
+        row("Claude Code", "claude CLI not found")
+    elif command is None:
+        row("Claude Code", "%s (a .cmd script ffclaude can't start; install the native build)" % claude)
+    else:
+        code, out = _command_output(command + ["--version"])
+        row("Claude Code", "%s (%s)" % (out.splitlines()[0] if code == 0 and out else "version check failed", claude))
+        code, _out = _command_output(command + ["mcp", "get", MCP_NAME])
+        row("MCP server", '"%s" %s' % (MCP_NAME, "registered" if code == 0 else "NOT registered (re-run install.py)"))
+    cfg, cfg_path = bridge.load_config()
+    if cfg_path:
+        row("Config", "%s (claude_path %s, PATH %s)" % (cfg_path, "set" if cfg.get("claude_path") else "not set",
+                                                         "saved" if cfg.get("path") else "not saved"))
+    else:
+        row("Config", "none yet (install.py writes it)")
+    endpoints = bridge.live_socket_candidates()
+    live = [p for p in endpoints if bridge._socket_accepts(p)]
+    row("Bridge", "%s link, %d browser(s) connected right now%s" % (
+        "TCP" if bridge.use_tcp() else "Unix socket", len(live),
+        "" if live else " (open the browser with the add-on enabled, then run this again)"))
+    row("Runtime folder", bridge.socket_dir())
+    flags = sorted(k for k in os.environ if k.startswith("FFCLAUDE_"))
+    if flags:
+        row("FFCLAUDE_* set", ", ".join(flags))
+    log_file = os.path.join(bridge.cache_dir(), "bridge.log")
+    row("Log file", log_file + ("" if os.path.isfile(log_file) else " (not created yet)"))
+
+    report = "\n".join(lines)
+    if len(home) > 1:
+        report = report.replace(home, "~")
+    print("ffclaude diagnostics: paste everything below into the bug report.\n")
+    print(report)
+    print("\nThe log file isn't included because it can name pages you visited. If the issue form asks for log "
+          "lines, copy only the relevant ones and check them first.")
+
+
 def main():
     ap = argparse.ArgumentParser(description="Install or uninstall ffclaude for the current user.")
     ap.add_argument("--uninstall", action="store_true", help="remove what the installer set up")
     ap.add_argument("--no-mcp", action="store_true", help="don't register (or unregister) the Claude Code MCP server")
     ap.add_argument("--package-only", action="store_true", help="only build dist/ffclaude.xpi; install nothing")
+    ap.add_argument("--diagnose", action="store_true",
+                    help="print a report for bug reports (versions, registration, connection); changes nothing")
     args = ap.parse_args()
+    if args.diagnose:
+        return diagnose(args)
     if args.package_only:
         return package_extension()
     (uninstall if args.uninstall else install)(args)

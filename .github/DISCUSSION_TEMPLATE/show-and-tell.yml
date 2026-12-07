@@ -1,0 +1,26 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Share something you've done with ffclaude: a workflow, a useful prompt, an automation, a tricky site you got
+        working. Please leave out anything private (logins, personal pages, customer data).
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What did you do?
+      description: What Claude did in the browser, and why it was useful. Screenshots and short recordings are great.
+    validations:
+      required: true
+
+  - type: textarea
+    id: how
+    attributes:
+      label: How
+      description: The prompts, settings or steps others would need to try it.
+
+  - type: input
+    id: setup
+    attributes:
+      label: Setup
+      placeholder: e.g. Zen 1.25 on Arch, Claude Code in a terminal, Sonnet

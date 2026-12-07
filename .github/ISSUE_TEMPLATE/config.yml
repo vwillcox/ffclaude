@@ -1,5 +1,14 @@
-blank_issues_enabled: true
+blank_issues_enabled: false
 contact_links:
-  - name: Security problem
+  - name: 🔒 Security problem
     url: https://github.com/vwillcox/ffclaude/security/advisories/new
-    about: Please report security problems privately, not in a public issue.
+    about: Please report security problems privately, never in a public issue.
+  - name: ❓ Question or help with setting up
+    url: https://github.com/vwillcox/ffclaude/discussions/categories/q-a
+    about: Ask in Discussions. Answers there help the next person too.
+  - name: 💡 Idea or feature request
+    url: https://github.com/vwillcox/ffclaude/discussions/categories/ideas
+    about: Suggest and discuss new features in Discussions before they become issues.
+  - name: 🎉 Show what you've done with it
+    url: https://github.com/vwillcox/ffclaude/discussions/categories/show-and-tell
+    about: Workflows, prompts and automations that work well with ffclaude.

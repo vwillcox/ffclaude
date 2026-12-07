@@ -1,0 +1,38 @@
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ask anything about installing or using ffclaude. If you've found something that's clearly broken, a
+        [bug report](https://github.com/vwillcox/ffclaude/issues/new?template=bug_report.yml) gets it fixed faster.
+        When someone's answer solves it, please mark it as the answer.
+
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+      description: What are you trying to do, and where are you stuck?
+    validations:
+      required: true
+
+  - type: textarea
+    id: tried
+    attributes:
+      label: What have you tried?
+      description: Steps you followed, README sections you read, error messages you saw.
+
+  - type: input
+    id: setup
+    attributes:
+      label: Your setup
+      description: OS, browser and version, and whether you use Claude Code in a terminal, the sidebar, or both.
+      placeholder: e.g. Ubuntu 26.04, Firefox Developer Edition 162, terminal only
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics (optional)
+      description: For setup problems, the output of `python3 install.py --diagnose` (Windows `py install.py --diagnose`) helps a lot.
+      render: text

@@ -193,5 +193,20 @@ class PortableTests(unittest.TestCase):
         self.assertFalse(os.path.exists(stale), "stale .port file left behind")
 
 
+class DiagnoseTests(unittest.TestCase):
+    def test_diagnose_reports_and_hides_the_home_folder(self):
+        """install.py --diagnose is what bug reports ask for: it must run everywhere, change nothing,
+        and never print the home folder's real path."""
+        home = os.path.expanduser("~")
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "install.py"), "--diagnose"], cwd=ROOT,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        for label in ("ffclaude", "OS", "Python", "Native host", "Claude Code", "Bridge", "Log file"):
+            self.assertRegex(out, r"(?m)^%s\s" % label)
+        if len(home) > 1:
+            self.assertNotIn(home + os.sep, out)
+
+
 if __name__ == "__main__":
     unittest.main()
