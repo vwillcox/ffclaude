@@ -17,6 +17,13 @@
   `--with-claude` now finds `claude` the way the sidebar does (it no longer has to be on `PATH`).
   CI runs the end-to-end suite in Firefox, ESR and Developer Edition as well as Zen.
 * GitHub: detailed bug report and compatibility report forms, and Discussions (Q&A, Ideas, Show and tell).
+* **Installer fix (Linux):** the native host is now always registered in `~/.mozilla/native-messaging-hosts`.
+  On systems where the browser keeps its profile under `~/.config` (fresh installs of current Firefox, Zen and
+  Floorp), the installer used to write only to `~/.config/mozilla`, which no browser reads, so the add-on couldn't
+  reach the bridge. Also registers for Waterfox (`~/.waterfox`), and never creates `~/.zen` or `~/.floorp`: Zen
+  and Floorp switch to a new, empty profile when those folders appear. All of this was checked by running each
+  browser.
+* macOS: installed and used by hand in Zen 1.24.3b; the sidebar chat works.
 
 ## 0.0.1 (2026-12-07)
 

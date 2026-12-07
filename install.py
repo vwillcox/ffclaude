@@ -11,7 +11,7 @@ Install (or uninstall) ffclaude for the current user, on Linux, macOS or Windows
 What it does:
   1. packages the extension as dist/ffclaude.xpi
   2. registers the native-messaging host "ffclaude_bridge" with Firefox-based browsers
-     (Linux: ~/.mozilla/native-messaging-hosts, macOS: ~/Library/Application Support/Mozilla/
+     (Linux: ~/.mozilla/native-messaging-hosts, plus ~/.librewolf and ~/.waterfox if present; macOS: ~/Library/Application Support/Mozilla/
      NativeMessagingHosts, Windows: the HKCU\\Software\\Mozilla\\NativeMessagingHosts registry key)
   3. records where your `claude` CLI is, for the sidebar chat
   4. registers the browser tools with Claude Code (MCP server "zen-browser", user scope)
@@ -75,21 +75,23 @@ def manifest_dirs(for_install):
             if not for_install or os.path.isdir(os.path.join(support, vendor)):
                 dirs.append(os.path.join(support, vendor, "NativeMessagingHosts"))
         return dirs
-    # Linux and the BSDs. Firefox and Zen read ~/.mozilla, or $XDG_CONFIG_HOME/mozilla when there is
-    # no ~/.mozilla. Don't create ~/.mozilla on an XDG-only system: Firefox would then look for its
-    # profiles there.
+    # Linux and the BSDs. Checked (2026-12) with Firefox 161, Developer Edition 162, Zen 1.25, Floorp 12.21,
+    # LibreWolf 161 and Waterfox 153, including fresh installs that keep their profile under ~/.config:
+    # * every one of them reads ~/.mozilla/native-messaging-hosts, and creating ~/.mozilla moves nobody's profile;
+    # * LibreWolf and Waterfox read ~/.librewolf or ~/.waterfox first when that has a native-messaging-hosts
+    #   folder; creating one there is safe too;
+    # * none reads $XDG_CONFIG_HOME/mozilla, but a later Firefox might, so write there too if it exists;
+    # * never create ~/.zen or ~/.floorp: Zen and Floorp then leave a ~/.config profile for a new, empty one.
+    #   They read ~/.mozilla anyway; those folders are only listed so uninstall can clean up older installs.
+    dirs = [os.path.join(home, ".mozilla", "native-messaging-hosts")]
     xdg_moz = os.path.join(bridge._xdg_home("XDG_CONFIG_HOME", ".config"), "mozilla")
-    dot_moz = os.path.join(home, ".mozilla")
-    dirs = []
-    if not for_install or os.path.isdir(dot_moz):
-        dirs.append(os.path.join(dot_moz, "native-messaging-hosts"))
     if not for_install or os.path.isdir(xdg_moz):
         dirs.append(os.path.join(xdg_moz, "native-messaging-hosts"))
-    if not dirs:
-        dirs.append(os.path.join(dot_moz, "native-messaging-hosts"))
-    for other in (".librewolf", ".floorp", ".zen"):
-        if not for_install or os.path.isdir(os.path.join(home, other)):
-            dirs.append(os.path.join(home, other, "native-messaging-hosts"))
+    for own in (".librewolf", ".waterfox"):
+        if not for_install or os.path.isdir(os.path.join(home, own)):
+            dirs.append(os.path.join(home, own, "native-messaging-hosts"))
+    if not for_install:
+        dirs += [os.path.join(home, old, "native-messaging-hosts") for old in (".zen", ".floorp")]
     return dirs
 
 

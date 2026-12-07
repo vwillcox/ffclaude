@@ -193,6 +193,48 @@ class PortableTests(unittest.TestCase):
         self.assertFalse(os.path.exists(stale), "stale .port file left behind")
 
 
+@unittest.skipUnless(sys.platform.startswith("linux"), "Linux folder layout")
+class ManifestFolderTests(unittest.TestCase):
+    """Where install.py registers the native host on Linux. The rules come from running each browser
+    (see the comment in install.manifest_dirs); these tests keep them from drifting."""
+
+    def dirs(self, layout, for_install=True):
+        home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, home, True)
+        for d in layout:
+            os.makedirs(os.path.join(home, d))
+        env = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")}
+        env["HOME"] = home
+        sys.path.insert(0, ROOT)
+        sys.dont_write_bytecode = True
+        import install
+        from unittest import mock
+        with mock.patch.dict(os.environ, env, clear=True):
+            return [os.path.relpath(d, home) for d in install.manifest_dirs(for_install)]
+
+    def test_always_registers_in_dot_mozilla(self):
+        # Fresh Firefox/Zen/Floorp installs keep their profile under ~/.config but read only ~/.mozilla.
+        got = self.dirs([".config/mozilla/firefox", ".config/zen", ".config/floorp"])
+        self.assertIn(".mozilla/native-messaging-hosts", got)
+        self.assertEqual(self.dirs([]), [".mozilla/native-messaging-hosts"])
+
+    def test_never_creates_zen_or_floorp_folders(self):
+        # Creating ~/.zen or ~/.floorp makes those browsers switch to a new, empty profile.
+        got = self.dirs([".zen", ".floorp", ".config/zen"])
+        self.assertFalse([d for d in got if d.startswith((".zen", ".floorp"))], got)
+
+    def test_librewolf_and_waterfox_folders_when_present(self):
+        got = self.dirs([".librewolf", ".waterfox"])
+        self.assertIn(".librewolf/native-messaging-hosts", got)
+        self.assertIn(".waterfox/native-messaging-hosts", got)
+        self.assertNotIn(".waterfox/native-messaging-hosts", self.dirs([]))
+
+    def test_uninstall_cleans_every_folder_ever_used(self):
+        got = self.dirs([], for_install=False)
+        for d in (".mozilla", ".config/mozilla", ".librewolf", ".waterfox", ".zen", ".floorp"):
+            self.assertIn(d + "/native-messaging-hosts", got)
+
+
 class DiagnoseTests(unittest.TestCase):
     def test_diagnose_reports_and_hides_the_home_folder(self):
         """install.py --diagnose is what bug reports ask for: it must run everywhere, change nothing,

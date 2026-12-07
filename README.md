@@ -21,7 +21,7 @@ and your Claude login, so it uses your Pro/Max plan rather than pay-per-token AP
 > [!IMPORTANT]
 > **ffclaude 0.0.1 is an early preview.** Read [Known issues](#known-issues-and-limitations) before you install it. In short:
 > * The add-on is **not signed by Mozilla**. You have to allow unsigned add-ons, which **regular Firefox doesn't allow**.
-> * Day-to-day use has been in **Zen on Linux**. The automated end-to-end tests (every tool, in a real browser) also
+> * Day-to-day use has been in **Zen on Linux**, and the sidebar has been used by hand in **Zen on macOS**. The automated end-to-end tests (every tool, in a real browser) also
 >   pass in Zen on macOS, and on Linux in Firefox, Firefox Developer Edition, Nightly, ESR, LibreWolf, Floorp and
 >   Waterfox. Windows passes the unit tests but hasn't been tried in a browser.
 >
@@ -64,14 +64,14 @@ All four come from Zen 1.25 on Linux and show a real session (the sidebar chat u
 | | Status |
 |---|---|
 | **Zen** (Linux) | ✅ Tested: Zen 1.25.1b (Firefox 161 base), Claude Code 2.1.337 |
-| **Zen** (macOS) | ✅ End-to-end suite passes: Zen 1.24.3b, macOS 27, Apple silicon. Not yet used by hand |
+| **Zen** (macOS) | ✅ Tested: installed by hand in Zen 1.24.3b on macOS 27 (Apple silicon); the sidebar chat works and the end-to-end suite passes |
 | **Zen** (Windows) | 🟡 Should work; not tried yet |
 | **Firefox Developer Edition, Nightly, ESR** (Linux) | ✅ End-to-end suite passes: Developer Edition 162, Nightly 164, ESR 153.8 |
 | **LibreWolf, Floorp, Waterfox** (Linux) | ✅ End-to-end suite passes: LibreWolf 161.0.1, Floorp 12.21.4, Waterfox 153.9 |
 | **Firefox (regular release)** | ⚠️ Works (end-to-end suite passes in Firefox 161), but it won't install an unsigned add-on: load it temporarily from `about:debugging` after each restart, or [sign it yourself](#the-add-on-isnt-signed) |
 | **Flatpak / Snap browsers** | ⚠️ The sandbox gets in the way. See [Flatpak and Snap browsers](#flatpak-and-snap-browsers) |
 | **Linux** (any distribution) | ✅ Tested on Arch Linux; nothing is distribution-specific |
-| **macOS** | ✅ End-to-end suite passes with a real Zen; installer and unit tests pass in CI |
+| **macOS** | ✅ Installed and used by hand (Zen); end-to-end suite passes; installer and unit tests pass in CI |
 | **Windows 10/11** | 🟡 Installer and unit tests pass in CI; not tried with a real browser yet |
 | **Chrome / Edge / Brave** | ❌ Not supported (use Anthropic's own Claude in Chrome) |
 
@@ -107,7 +107,9 @@ The installer only touches your user account (no admin rights) and is safe to ru
 
 1. packages the extension as `dist/ffclaude.xpi`;
 2. registers the native-messaging host `ffclaude_bridge`, which lets the browser start the bridge:
-   * **Linux:** `~/.mozilla/native-messaging-hosts/` (and the LibreWolf, Floorp or Zen folders if they exist)
+   * **Linux:** `~/.mozilla/native-messaging-hosts/`, which Firefox, Zen, Floorp, LibreWolf and Waterfox all read
+     (also new installs that keep their profile under `~/.config`), plus `~/.librewolf/…` and `~/.waterfox/…` if
+     they exist, since those browsers check their own folder first. Installed a new browser later? Run it again.
    * **macOS:** `~/Library/Application Support/Mozilla/NativeMessagingHosts/`
    * **Windows:** the registry key `HKCU\Software\Mozilla\NativeMessagingHosts\ffclaude_bridge`
 3. saves the location of your `claude` CLI (and your `PATH`) in ffclaude's config file;
@@ -245,7 +247,7 @@ every tool in a real browser, also pass in:
 
 * **Linux:** Firefox 161.0.1 (as a temporary add-on), Firefox Developer Edition 162, Nightly 164, ESR 153.8,
   LibreWolf 161.0.1, Floorp 12.21.4 and Waterfox 153.9;
-* **macOS 27** (Apple silicon): Zen 1.24.3b.
+* **macOS 27** (Apple silicon): Zen 1.24.3b, where it has also been installed and used by hand.
 
 The tests don't cover a browser's own look and feel (for example how it shows tab groups), so small differences are
 possible: [compatibility reports](https://github.com/vwillcox/ffclaude/issues/new?template=compatibility_report.yml)
@@ -260,8 +262,8 @@ are very welcome. Zen behaviour that ffclaude already allows for:
 
 The installer, the native host and the MCP server are written for all three systems, and the automated tests
 (`tests/test_portable.py`, plus the installer) run on Linux, macOS and Windows in CI. On macOS the full end-to-end
-suite also passes in a real (headless) Zen, over both link types. Nobody has driven a browser on Windows yet,
-or used the sidebar by hand on macOS. Specific things to know:
+suite also passes in a real (headless) Zen, over both link types, and ffclaude has been installed and used by
+hand in Zen on macOS. Nobody has driven a browser on Windows yet. Specific things to know:
 
 * **Windows:** Claude Code's native build (`claude.exe`) is preferred. npm's `claude.cmd` is handled by running the
   Node script it wraps, because cmd.exe mangles the arguments the sidebar needs. Windows has no gentle "interrupt"
