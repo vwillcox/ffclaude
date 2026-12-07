@@ -365,8 +365,8 @@ def _host_registrations():
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, REG_KEY) as key:
                 manifest = winreg.QueryValueEx(key, "")[0]
         except OSError:
-            return [("HKEY_CURRENT_USER\\" + REG_KEY, None, "not registered")]
-        rows.append(("HKEY_CURRENT_USER\\" + REG_KEY, manifest, ""))
+            manifest = None
+        rows.append(("HKEY_CURRENT_USER\\" + REG_KEY, manifest, "" if manifest else "not registered (run install.py)"))
     else:
         for d in manifest_dirs(for_install=False):
             path = os.path.join(d, HOST_NAME + ".json")
