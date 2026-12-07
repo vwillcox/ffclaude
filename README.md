@@ -21,8 +21,9 @@ and your Claude login, so it uses your Pro/Max plan rather than pay-per-token AP
 > [!IMPORTANT]
 > **ffclaude 0.0.1 is an early preview.** Read [Known issues](#known-issues-and-limitations) before you install it. In short:
 > * The add-on is **not signed by Mozilla**. You have to allow unsigned add-ons, which **regular Firefox doesn't allow**.
-> * It has only been **tested in Zen on Linux**: not in standard Firefox, and not on macOS or Windows. The code
->   supports those, and the automated tests run on all three systems, but nobody has used it there yet.
+> * It has been **tested in Zen on Linux and macOS**: not in standard Firefox, and not on Windows. On macOS the
+>   automated end-to-end tests pass in a real Zen, but nobody has used the sidebar or Claude Code there by hand yet.
+>   Windows passes the automated tests but hasn't been tried in a browser.
 >
 > This is an independent project. Anthropic didn't make it and doesn't support it.
 
@@ -62,12 +63,13 @@ All four come from Zen 1.25 on Linux and show a real session (the sidebar chat u
 | | Status |
 |---|---|
 | **Zen** (Linux) | ✅ Tested: Zen 1.25.1b (Firefox 161 base), Claude Code 2.1.337 |
-| **Zen** (macOS, Windows) | 🟡 Should work; not tried yet |
+| **Zen** (macOS) | ✅ End-to-end suite passes: Zen 1.24.3b, macOS 27, Apple silicon. Not yet used by hand |
+| **Zen** (Windows) | 🟡 Should work; not tried yet |
 | **Firefox Developer Edition / Nightly / ESR, LibreWolf, Floorp** | 🟡 Should work (they allow unsigned add-ons); not tried yet |
 | **Firefox (regular release)** | ⚠️ Won't install an unsigned add-on. Load it temporarily from `about:debugging` (it's gone after a restart), or [sign it yourself](#the-add-on-isnt-signed) |
 | **Flatpak / Snap browsers** | ⚠️ The sandbox gets in the way. See [Flatpak and Snap browsers](#flatpak-and-snap-browsers) |
 | **Linux** (any distribution) | ✅ Tested on Arch Linux; nothing is distribution-specific |
-| **macOS** | 🟡 Installer and unit tests pass in CI (GitHub Actions); not tried with a real browser yet |
+| **macOS** | ✅ End-to-end suite passes with a real Zen; installer and unit tests pass in CI |
 | **Windows 10/11** | 🟡 Installer and unit tests pass in CI; not tried with a real browser yet |
 | **Chrome / Edge / Brave** | ❌ Not supported (use Anthropic's own Claude in Chrome) |
 
@@ -227,10 +229,11 @@ options there:
 
 A signed release may come later. It isn't on addons.mozilla.org yet.
 
-### Only tested in Zen on Linux
+### Only tested in Zen
 
-Version 0.0.1 was developed and tested in **Zen 1.25.1b on Linux** (Arch). Firefox's extension APIs are the
-same, so other Firefox-based browsers *should* work, but nobody has tried them yet. Zen behaviour that ffclaude
+Version 0.0.1 was developed and tested in **Zen 1.25.1b on Linux** (Arch), and its end-to-end tests pass in
+**Zen 1.24.3b on macOS 27** (Apple silicon). Firefox's extension APIs are the same, so other Firefox-based browsers
+*should* work, but nobody has tried them yet. Zen behaviour that ffclaude
 already allows for:
 
 * Zen opens links from other apps in a "Little Zen" window. ffclaude never puts Claude's tabs there.
@@ -238,11 +241,12 @@ already allows for:
   its vertical tab bar. Long labels get cut off at about 165 px.
 * With Zen's window sync on, Claude's tabs go into a group in your current window instead of a separate window.
 
-### macOS and Windows haven't been tried in a real browser
+### macOS and Windows: what has been tried
 
 The installer, the native host and the MCP server are written for all three systems, and the automated tests
-(`tests/test_portable.py`, plus the installer) run on Linux, macOS and Windows in CI. Nobody has yet driven a real
-browser with them on macOS or Windows. Specific things to know:
+(`tests/test_portable.py`, plus the installer) run on Linux, macOS and Windows in CI. On macOS the full end-to-end
+suite also passes in a real (headless) Zen, over both link types. Nobody has driven a browser on Windows yet,
+or used the sidebar by hand on macOS. Specific things to know:
 
 * **Windows:** Claude Code's native build (`claude.exe`) is preferred. npm's `claude.cmd` is handled by running the
   Node script it wraps, because cmd.exe mangles the arguments the sidebar needs. Windows has no gentle "interrupt"
@@ -343,14 +347,16 @@ tools/screenshots.py  regenerates docs/screenshots from a headless Zen
 ```bash
 python3 -m unittest tests/test_portable.py   # host + MCP server round trip, every transport (Linux, macOS, Windows)
 python3 -m unittest tests/test_bridge.py     # bridge, MCP server and chat runner in depth (Linux, macOS)
-python3 tests/e2e.py                         # real headless Zen + add-on + bridge, through MCP (~1 min)
+python3 tests/e2e.py                         # real headless Zen + add-on + bridge, through MCP (~1 min; Linux, macOS)
 python3 tests/e2e.py --transport tcp         # the same over the Windows-style TCP link
 python3 tests/e2e.py --with-claude           # also lets a real `claude -p` (Haiku, your login) drive it
 python3 tools/screenshots.py                 # refresh the README screenshots (one Haiku request)
 ```
 
 The end-to-end test and the screenshot script use a throwaway profile and runtime folder, so they don't touch your
-browser. GitHub Actions runs the unit tests on Linux, macOS and Windows (Python 3.9 and 3.13), and runs the
+browser. (On macOS, where the browser ignores `$HOME`, the end-to-end test briefly registers a uniquely named native
+host, `ffclaude_e2e_<pid>`, in `~/Library/Application Support/Mozilla` and removes it afterwards.)
+`python3 install.py --package-only` just builds `dist/ffclaude.xpi` without installing anything. GitHub Actions runs the unit tests on Linux, macOS and Windows (Python 3.9 and 3.13), and runs the
 end-to-end test against the latest Zen on Linux.
 
 Issues and pull requests are welcome. For bigger changes, please open an issue first.

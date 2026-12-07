@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+* macOS: the end-to-end tests now run there, and pass (45/45) in Zen 1.24.3b on macOS 27 over both link types.
+  The browser ignores `$HOME` on macOS, so the test registers a uniquely named native host and removes it afterwards.
+* Tests and the screenshot tool now also stop the copy of Zen/Firefox that macOS relaunches at startup (it used to
+  be left running).
+* `install.py --package-only` builds `dist/ffclaude.xpi` without installing anything.
+
 ## 0.0.1 (2026-12-07)
 
 First public preview.

@@ -5,6 +5,7 @@ Install (or uninstall) ffclaude for the current user, on Linux, macOS or Windows
     python3 install.py              # Linux / macOS
     py install.py                   # Windows
     python3 install.py --uninstall  # undo everything below (the add-on itself is removed in about:addons)
+    python3 install.py --package-only  # just build dist/ffclaude.xpi
 
 What it does:
   1. packages the extension as dist/ffclaude.xpi
@@ -271,7 +272,10 @@ def main():
     ap = argparse.ArgumentParser(description="Install or uninstall ffclaude for the current user.")
     ap.add_argument("--uninstall", action="store_true", help="remove what the installer set up")
     ap.add_argument("--no-mcp", action="store_true", help="don't register (or unregister) the Claude Code MCP server")
+    ap.add_argument("--package-only", action="store_true", help="only build dist/ffclaude.xpi; install nothing")
     args = ap.parse_args()
+    if args.package_only:
+        return package_extension()
     (uninstall if args.uninstall else install)(args)
 
 

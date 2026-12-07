@@ -11,8 +11,10 @@ Claude Code configuration are not touched.
     python3 tests/e2e.py --keep          # keep the temp dir and print its path
     python3 tests/e2e.py --transport tcp # use the localhost-TCP link that Windows uses
 
-Runs on Linux (tested) and should run on macOS; on Windows the native-messaging host is registered in
-the registry, which this throwaway setup doesn't touch, so use tests/test_portable.py there.
+Runs on Linux and macOS. On macOS the browser ignores $HOME, so the test briefly registers a uniquely named
+native host (ffclaude_e2e_<pid>) in ~/Library/Application Support/Mozilla and removes it afterwards. On Windows
+the native host is registered in the registry, which this throwaway setup doesn't touch: use
+tests/test_portable.py there.
 """
 import argparse
 import base64
@@ -35,6 +37,8 @@ TESTS = os.path.join(ROOT, "tests")
 BRIDGE = os.path.join(ROOT, "native-host", "ffclaude_bridge.py")
 EXT_DIR = os.path.join(ROOT, "extension")
 EXT_ID = "ffclaude@ffclaude.local"
+HOST_NAME = "ffclaude_bridge"
+MACOS = sys.platform == "darwin"
 
 PREFS = {
     "xpinstall.signatures.required": False,
@@ -162,7 +166,8 @@ def find_browser(explicit):
     sys.exit("No Zen/Firefox binary found; pass --browser (release Firefox won't load the unsigned add-on)")
 
 
-def build_profile(tmp):
+def build_profile(tmp, host_name=HOST_NAME):
+    """A fresh profile with the add-on installed; host_name replaces the native host it connects to."""
     profile = os.path.join(tmp, "profile")
     os.makedirs(os.path.join(profile, "extensions"))
     xpi = os.path.join(profile, "extensions", f"{EXT_ID}.xpi")
@@ -170,26 +175,84 @@ def build_profile(tmp):
         for base, _dirs, files in os.walk(EXT_DIR):
             for name in files:
                 p = os.path.join(base, name)
-                z.write(p, os.path.relpath(p, EXT_DIR))
+                arc = os.path.relpath(p, EXT_DIR).replace(os.sep, "/")
+                if arc == "background.js" and host_name != HOST_NAME:
+                    with open(p, encoding="utf-8") as f:
+                        src = f.read()
+                    old = f"const NATIVE_HOST = '{HOST_NAME}';"
+                    assert old in src, "background.js no longer defines NATIVE_HOST as expected"
+                    z.writestr(arc, src.replace(old, f"const NATIVE_HOST = '{host_name}';"))
+                else:
+                    z.write(p, arc)
     with open(os.path.join(profile, "user.js"), "w") as f:
         for k, v in PREFS.items():
             f.write(f"user_pref({json.dumps(k)}, {json.dumps(v)});\n")
     return profile
 
 
-def install_native_manifest(home, tmp):
+def install_native_manifest(home, tmp, host_name=HOST_NAME):
+    """Registers the bridge for the test browser and returns what it created outside tmp, for cleanup.
+
+    On Linux the browser looks under $HOME, so a throwaway home keeps the test private. On macOS the browser
+    ignores $HOME and reads the real ~/Library/Application Support/Mozilla, so there the test registers a
+    uniquely named host instead (see build_profile) and never touches a real ffclaude_bridge registration."""
     launcher = os.path.join(tmp, "ffclaude-host")
     with open(launcher, "w") as f:
         f.write(f'#!/bin/sh\nexec "{sys.executable}" "{BRIDGE}" "$@"\n')
     os.chmod(launcher, 0o755)
-    manifest = {"name": "ffclaude_bridge", "description": "ffclaude e2e", "path": launcher, "type": "stdio",
+    manifest = {"name": host_name, "description": "ffclaude e2e", "path": launcher, "type": "stdio",
                 "allowed_extensions": [EXT_ID]}
-    for d in (".mozilla/native-messaging-hosts", ".zen/native-messaging-hosts",
-              "Library/Application Support/Mozilla/NativeMessagingHosts"):
-        full = os.path.join(home, d)
+    if MACOS:
+        dirs = [os.path.join(os.path.expanduser("~"), "Library", "Application Support", "Mozilla", "NativeMessagingHosts")]
+    else:
+        dirs = [os.path.join(home, d) for d in (".mozilla/native-messaging-hosts", ".zen/native-messaging-hosts")]
+    outside = []
+    for full in dirs:
+        missing = []
+        d = full
+        while not os.path.isdir(d):
+            missing.append(d)
+            d = os.path.dirname(d)
         os.makedirs(full, exist_ok=True)
-        with open(os.path.join(full, "ffclaude_bridge.json"), "w") as f:
+        path = os.path.join(full, host_name + ".json")
+        with open(path, "w") as f:
             json.dump(manifest, f)
+        if not path.startswith(tmp):
+            outside += [path] + missing  # the file, then folders we created, deepest first
+    return outside
+
+
+def remove_outside(paths):
+    for p in paths:
+        try:
+            os.remove(p) if os.path.isfile(p) else os.rmdir(p)
+        except OSError:
+            pass
+
+
+def _quiet(cmd):
+    try:
+        return subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+    except OSError:  # no pgrep/pkill
+        return None
+
+
+def stop_browser(proc, profile):
+    """Stops the test browser. On macOS Zen/Firefox relaunch themselves at startup into a new process outside
+    our process group, so also stop whatever runs with this throwaway profile."""
+    def alive():
+        return proc.poll() is None or _quiet(["pgrep", "-f", profile]) == 0
+    for sig, name in ((signal.SIGTERM, "TERM"), (signal.SIGKILL, "KILL")):
+        try:
+            os.killpg(proc.pid, sig)
+        except OSError:
+            pass
+        _quiet(["pkill", "-" + name, "-f", profile])
+        deadline = time.time() + 10
+        while time.time() < deadline and alive():
+            time.sleep(0.2)
+        if not alive():
+            return
 
 
 def wait_for_socket(runtime, timeout=90):
@@ -445,8 +508,9 @@ def main():
     runtime = os.path.join(tmp, "run")
     os.makedirs(home)
     os.makedirs(runtime, mode=0o700)
-    profile = build_profile(tmp)
-    install_native_manifest(home, tmp)
+    host_name = f"ffclaude_e2e_{os.getpid()}" if MACOS else HOST_NAME
+    profile = build_profile(tmp, host_name)
+    outside = install_native_manifest(home, tmp, host_name)
     srv, base = start_server()
     print(f"browser: {browser}\ntemp:    {tmp}\nserver:  {base}")
 
@@ -478,14 +542,8 @@ def main():
     finally:
         if mcp:
             mcp.close()
-        try:
-            os.killpg(zen.pid, signal.SIGTERM)
-            zen.wait(timeout=10)
-        except Exception:
-            try:
-                os.killpg(zen.pid, signal.SIGKILL)
-            except Exception:
-                pass
+        stop_browser(zen, profile)
+        remove_outside(outside)
         srv.shutdown()
         if args.keep:
             print(f"kept {tmp}")

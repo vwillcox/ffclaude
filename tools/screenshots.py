@@ -17,7 +17,6 @@ import json
 import os
 import re
 import shutil
-import signal
 import socket
 import subprocess
 import sys
@@ -181,11 +180,7 @@ def main():
     finally:
         if mcp:
             mcp.close()
-        try:
-            os.killpg(zen.pid, signal.SIGTERM)
-            zen.wait(timeout=10)
-        except Exception:
-            os.killpg(zen.pid, signal.SIGKILL)
+        e2e.stop_browser(zen, profile)
         srv.shutdown()
         # The sidebar's claude session saved a transcript under ~/.claude/projects; it's only a demo.
         workdir = os.path.join(tmp, "data", "ffclaude", "sidebar-workdir")
