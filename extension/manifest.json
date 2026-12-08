@@ -14,6 +14,7 @@
       }
     }
   },
+  "incognito": "not_allowed",
   "permissions": [
     "tabs",
     "tabGroups",

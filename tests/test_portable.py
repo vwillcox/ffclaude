@@ -5,13 +5,15 @@ Cross-platform smoke tests for the native host and MCP server (Linux, macOS and 
 They start the real bridge twice, the way Firefox and Claude Code do, play the extension's part
 over native messaging, and check that a tool call travels MCP server -> host -> extension and
 back. Each test runs once per transport the system supports: Unix sockets (Linux, macOS) and
-localhost TCP with a token (Windows, and forced elsewhere with FFCLAUDE_TRANSPORT=tcp).
+localhost TCP with a mutual handshake (Windows, and forced elsewhere with FFCLAUDE_TRANSPORT=tcp).
 
     python -m unittest tests/test_portable.py
 """
+import hmac
 import json
 import os
 import queue
+import secrets
 import shutil
 import socket
 import struct
@@ -44,6 +46,11 @@ def sandbox_env(root, transport):
     if transport == "tcp":
         env["FFCLAUDE_TRANSPORT"] = "tcp"
     return env
+
+
+def mac(token, role, nonce):
+    """The TCP handshake's proof (docs/PROTOCOL.md), computed independently of the bridge's code."""
+    return hmac.new(token.encode("ascii"), ("ffclaude-%s:%s" % (role, nonce)).encode("ascii"), "sha256").hexdigest()
 
 
 def endpoint_dir(root):
@@ -163,23 +170,128 @@ class PortableTests(unittest.TestCase):
                 self.assertEqual(browser.close(), 0)
                 self.assertFalse(os.path.exists(endpoint), "endpoint not removed on exit")
 
-    def test_tcp_requires_the_token(self):
+    def tcp_info(self):
         _env, _browser, ack = self.start("tcp")
         with open(ack["socket"]) as f:
             info = json.load(f)
         self.assertEqual(len(info["token"]), 64)
-        for first_line in (b'{"auth": "wrong"}\n', b'{"id": "1", "tool": "tabs_context", "args": {}}\n'):
-            with socket.create_connection(("127.0.0.1", info["port"]), TIMEOUT) as s:
-                s.sendall(first_line)
-                s.settimeout(TIMEOUT)
-                self.assertEqual(s.recv(4096), b"", "the host answered a client without the token")
-        with socket.create_connection(("127.0.0.1", info["port"]), TIMEOUT) as s:
-            s.sendall(json.dumps({"auth": info["token"]}).encode() + b"\n")
-            s.settimeout(TIMEOUT)
-            f = s.makefile("rb")
-            self.assertEqual(json.loads(f.readline()), {"auth": "ok"})
-            s.sendall(b'{"id": "1", "tool": "tabs_context", "args": {}, "scope": "mcp"}\n')
-            self.assertEqual(json.loads(f.readline())["id"], "1")
+        return info
+
+    def connect(self, info):
+        s = socket.create_connection(("127.0.0.1", info["port"]), TIMEOUT)
+        s.settimeout(TIMEOUT)
+        self.addCleanup(s.close)
+        return s, s.makefile("rb")
+
+    def assert_closed(self, s, f, why):
+        try:
+            self.assertEqual(f.readline(), b"", why)
+        except ConnectionResetError:  # Windows resets instead of closing cleanly
+            pass
+
+    def test_tcp_clients_must_prove_they_know_the_secret(self):
+        info = self.tcp_info()
+        token = info["token"]
+        # The old protocol (the secret itself as the first line), requests without a handshake and malformed
+        # hellos all get the connection closed, without even the host's proof.
+        for first_line in (json.dumps({"auth": token}).encode() + b"\n",
+                           b'{"id": "1", "tool": "tabs_context", "args": {}}\n',
+                           b'{"hello": "not a nonce"}\n'):
+            s, f = self.connect(info)
+            s.sendall(first_line)
+            self.assert_closed(s, f, "the host answered a client that didn't start the handshake")
+        # A proper hello gets the host's proof, but a wrong answer still gets nothing more.
+        s, f = self.connect(info)
+        nonce = "1" * 32
+        s.sendall(json.dumps({"hello": nonce}).encode() + b"\n")
+        challenge = json.loads(f.readline())
+        self.assertEqual(challenge["proof"], mac(token, "host", nonce))
+        s.sendall(json.dumps({"auth": mac("0" * 64, "client", challenge["nonce"])}).encode() + b"\n")
+        self.assert_closed(s, f, "the host accepted a client that doesn't know the secret")
+
+    def test_tcp_handshake_then_large_requests(self):
+        info = self.tcp_info()
+        s, f = self.connect(info)
+        nonce = secrets.token_hex(16)
+        s.sendall(json.dumps({"hello": nonce}).encode() + b"\n")
+        challenge = json.loads(f.readline())
+        self.assertEqual(challenge["proof"], mac(info["token"], "host", nonce), "the host's proof is wrong")
+        s.sendall(json.dumps({"auth": mac(info["token"], "client", challenge["nonce"])}).encode() + b"\n")
+        self.assertEqual(json.loads(f.readline()), {"auth": "ok"})
+        # After the handshake, lines may be large (screenshots, uploads): well over the pre-handshake limit.
+        big = {"id": "1", "tool": "tabs_context", "args": {"padding": "x" * 300000}, "scope": "mcp"}
+        s.sendall(json.dumps(big).encode() + b"\n")
+        self.assertEqual(json.loads(f.readline())["id"], "1")
+
+    def test_tcp_strangers_cant_make_the_host_buffer_much(self):
+        info = self.tcp_info()
+        s, f = self.connect(info)
+        started = time.monotonic()
+        try:
+            s.sendall(b"x" * 200000)  # no newline, far over the pre-handshake limit
+        except OSError:
+            pass  # the host may close the connection while this is still sending
+        self.assert_closed(s, f, "the host kept reading a huge unauthenticated line")
+        # Closed because of the size limit, not just the 5 s handshake timeout.
+        self.assertLess(time.monotonic() - started, 2.5, "the host buffered the line until the handshake timed out")
+        # ... and the host still serves real clients.
+        s, f = self.connect(info)
+        nonce = secrets.token_hex(16)
+        s.sendall(json.dumps({"hello": nonce}).encode() + b"\n")
+        challenge = json.loads(f.readline())
+        s.sendall(json.dumps({"auth": mac(info["token"], "client", challenge["nonce"])}).encode() + b"\n")
+        self.assertEqual(json.loads(f.readline()), {"auth": "ok"})
+
+    def test_mcp_client_refuses_a_port_that_isnt_its_bridge(self):
+        # A host died and left its .port file; another local user now listens on that port. The MCP client must
+        # notice the impostor can't prove it knows the secret, and send it nothing (no tool calls, no uploads).
+        env = sandbox_env(self.root, "tcp")
+        directory = endpoint_dir(self.root)
+        os.makedirs(directory, exist_ok=True)
+        if not WINDOWS:
+            os.chmod(directory, 0o700)
+        impostor = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        impostor.bind(("127.0.0.1", 0))
+        impostor.listen(8)
+        self.addCleanup(impostor.close)
+        received = []
+
+        def serve():
+            while True:
+                try:
+                    conn, _ = impostor.accept()
+                except OSError:
+                    return
+                with conn:
+                    conn.settimeout(5)
+                    f = conn.makefile("rb")
+                    try:
+                        while True:
+                            line = f.readline()
+                            if not line:
+                                break
+                            received.append(line)
+                            conn.sendall(json.dumps({"auth": "ok", "proof": "0" * 64, "nonce": "a" * 32}).encode()
+                                         + b"\n")
+                    except OSError:
+                        pass
+
+        threading.Thread(target=serve, daemon=True).start()
+        # Named after a live process (this one), so the client doesn't skip it as stale.
+        port_file = os.path.join(directory, "%d.port" % os.getpid())
+        with open(port_file, "w") as f:
+            json.dump({"port": impostor.getsockname()[1], "token": "b" * 64}, f)
+        if not WINDOWS:
+            os.chmod(port_file, 0o600)
+        mcp = McpClient(env, self.root)
+        mcp.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                   "clientInfo": {"name": "test", "version": "1"}})
+        result = mcp.request("tools/call", {"name": "tabs_context", "arguments": {}})["result"]
+        mcp.close()
+        self.assertTrue(result.get("isError"), result)
+        self.assertTrue(received, "the client never tried the port")
+        for line in received:
+            self.assertIn(b'"hello"', line, "the client sent the impostor more than its hello: %r" % line)
 
     def test_stale_endpoint_files_are_removed(self):
         directory = endpoint_dir(self.root)

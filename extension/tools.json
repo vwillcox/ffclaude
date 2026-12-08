@@ -155,7 +155,7 @@
   },
   {
     "name": "javascript_tool",
-    "description": "Run JavaScript in the page and return the value of the last expression (REPL style: top-level await works, no need for `return`). Runs in the page's own context, so page variables are visible. If the page's Content Security Policy forbids eval, the code runs in the extension's sandbox instead (DOM access works; page variables are reachable through window.wrappedJSObject) and the result says so. Objects are returned as JSON; DOM elements as outerHTML.",
+    "description": "Run JavaScript in the page and return the value of the last expression (REPL style: top-level await works, no need for `return`). Runs in the page's own context, so page variables are visible. If the page's Content Security Policy forbids eval, the code can't run and you get an error: then use read_page, find, get_page_text, form_input and computer actions instead. Objects are returned as JSON; DOM elements as outerHTML.",
     "input_schema": {
       "type": "object",
       "properties": {

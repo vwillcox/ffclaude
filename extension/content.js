@@ -1372,54 +1372,46 @@
   };
   const isSyntaxError = (e) => { try { return e && e.name === 'SyntaxError'; } catch { return false; } };
 
-  // A page can replace eval with one that throws a fake CSP error, to get code run in the content
-  // script (which can reach extension storage). So fall back only when the browser itself reports
-  // blocking eval: a trusted securitypolicyviolation event, which page scripts cannot forge.
-  let evalBlocked = false;
-  document.addEventListener('securitypolicyviolation', (e) => {
-    if (e.isTrusted && e.blockedURI === 'eval') evalBlocked = true;
-  }, true);
-  async function browserBlockedEval() {
-    for (let waited = 0; !evalBlocked && waited < 500; waited += 25) await new Promise((r) => setTimeout(r, 25));
-    return evalBlocked;
-  }
-
   function wrapperSource(body) {
     return `(function () { var __ser = ${SERIALIZER}; return (async function () {\n${body}\n})().then(function (v) { return __ser(v, false); }, function (e) { return __ser(e, true); }); })`;
   }
 
+  // The code only ever runs in the page's own context, with the page's privileges. If the page's Content Security
+  // Policy forbids eval, the code doesn't run at all. It must never run in this content script instead: here it
+  // would have the extension's privileges (extension storage, messaging, cross-origin requests), and a page can make
+  // eval fail on purpose (its own CSP, or a replaced window.eval) to get a prompt-injected snippet run here.
   async function runJs({ bodies, timeoutMs = 30000 }) {
-    let context = 'page';
     let fn = null;
     let lastSyntax = null;
     for (let i = 0; i < bodies.length; i++) {
       const src = wrapperSource(bodies[i]);
       try {
-        fn = context === 'page' ? PAGE.eval(src) : (0, eval)(src); // eslint-disable-line no-eval
+        fn = PAGE.eval(src);
         break;
       } catch (e) {
-        if (context === 'page' && isCspError(e) && await browserBlockedEval()) { context = 'content'; i--; continue; }
+        // Not `error`: content() would turn that into a plain tool error before javascriptTool can explain it.
+        if (isCspError(e)) return { ok: false, cspError: String(e && e.message ? e.message : e) };
         if (isSyntaxError(e)) { lastSyntax = e; continue; }
-        return { ok: false, context, error: String(e && e.message ? e.message : e) };
+        return { ok: false, error: String(e && e.message ? e.message : e) };
       }
     }
-    if (!fn) return { ok: false, context, error: `SyntaxError: ${lastSyntax ? lastSyntax.message : 'could not parse the code'}` };
+    if (typeof fn !== 'function') {
+      return { ok: false, error: lastSyntax ? `SyntaxError: ${lastSyntax.message}` : 'The page did not run the code.' };
+    }
     const resultJson = await new Promise((resolve) => {
       const timer = setTimeout(() => resolve(JSON.stringify({ ok: false, error: `Timed out after ${timeoutMs / 1000} s (the code is still running in the page).` })), timeoutMs);
       const done = (s) => { clearTimeout(timer); resolve(String(s)); };
       try {
-        const p = fn();
-        if (context === 'page') {
-          p.then(exportFunction(done, window), exportFunction((e) => done(JSON.stringify({ ok: false, error: String(e) })), window));
-        } else {
-          p.then(done, (e) => done(JSON.stringify({ ok: false, error: String(e) })));
-        }
+        fn().then(exportFunction(done, window), exportFunction((e) => done(JSON.stringify({ ok: false, error: String(e) })), window));
       } catch (e) {
         done(JSON.stringify({ ok: false, error: String(e && e.message ? e.message : e) }));
       }
     });
-    const parsed = JSON.parse(resultJson);
-    return { ...parsed, context };
+    try {
+      const parsed = JSON.parse(resultJson);
+      if (parsed && typeof parsed === 'object') return { ok: !!parsed.ok, value: String(parsed.value ?? ''), error: parsed.error == null ? undefined : String(parsed.error) };
+    } catch { /* fall through */ }
+    return { ok: false, error: 'The page returned a result that could not be read.' };
   }
 
   /* ================================================================ messaging */
@@ -1463,7 +1455,14 @@
 
   browser.runtime.onMessage.addListener((msg) => {
     if (!msg || !OPS[msg.op]) return undefined;
-    if (ACTIVITY_OPS.has(msg.op)) showActivity(msg.summary);
+    // The background names the site it checked (and, for the sidebar, got the user's permission for). If this
+    // document is on another site, the page navigated after that check: don't act on it.
+    if (typeof msg.expectHost === 'string' && msg.expectHost !== location.host) {
+      return Promise.resolve({ error: 'The page navigated to another site after it was checked, so this action was not done. Call the tool again.' });
+    }
+    if (ACTIVITY_OPS.has(msg.op)) {
+      try { showActivity(msg.summary); } catch { /* the page broke the indicator; still do the action */ }
+    }
     return (async () => {
       try {
         return await OPS[msg.op](msg);

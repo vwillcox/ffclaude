@@ -48,11 +48,36 @@ from the GitHub release, and installed copies update themselves from there.
    2. checks that the tag matches the version in the code and that the changelog has a section for it;
    3. runs Mozilla's add-on linter;
    4. uploads the add-on to AMO for unlisted signing and waits up to 30 minutes for the signed file;
-   5. publishes the GitHub release: `ffclaude-0.0.2.xpi`, `updates.json`, and the changelog section as notes.
+   5. checks the file really is signed, then publishes the GitHub release: `ffclaude-0.0.2.xpi`, `updates.json`, and
+      the changelog section as notes.
 
 Installed copies check the add-on's `update_url` (the latest release's `updates.json`) about once a day and update
 themselves. To check straight away: `about:addons` → gear icon → **Check for Updates**. After an update, users
 should `git pull` and re-run `install.py` so the bridge matches the add-on.
+
+## How the workflow is protected
+
+Whatever this workflow publishes reaches every installed copy through auto-update, so it is built to limit what a
+compromised tool could do:
+
+* **No job holds both the signing keys and the right to publish.** The `sign` job is the only one that sees the AMO
+  keys, and it can't write to the repository. The `publish` job is the only one that can create releases; it runs
+  no npm code and never sees the keys. They pass the signed file between them as a workflow artifact.
+* **Third-party code is pinned.** GitHub's actions are pinned by commit SHA (the version is in the comment next to
+  each), and web-ext by exact version (`WEB_EXT` at the top of `release.yml`). To update one, change the pin on
+  purpose and do a dry run first. web-ext's own dependencies still come from npm's version ranges; a lockfile would
+  pin those too.
+* **The publish job refuses unsigned files.**
+
+Two optional settings on GitHub make it stronger. Only the repository owner can change them:
+
+1. **Protect the `release` environment.** The `sign` job runs in an environment called `release` (GitHub creates it
+   on the first run). In **Settings → Environments → release**, add yourself as a *required reviewer*, so each
+   signing waits for your approval, and limit *deployment branches and tags* to `v*` tags. Then move
+   `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` from the repository secrets into this environment's secrets, so no other
+   workflow can read them.
+2. **Protect release tags.** Add a tag ruleset for `v*` (**Settings → Rules → Rulesets**) so only you can create,
+   move or delete release tags.
 
 ## Things to know
 

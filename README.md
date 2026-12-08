@@ -180,8 +180,11 @@ The toolbar badge shows how many tabs Claude Code controls.
 Click the toolbar button or press **Ctrl+Alt+C** (**Ctrl+Option+C** on a Mac). Type a request, and Claude works in the
 tab you're looking at.
 
-* The first time Claude acts on a site, you're asked to **Allow once**, **Always allow** or **Deny**. You can turn
-  this off in Settings and review the sites you always allow.
+* The first time Claude acts on a site, you're asked to **Allow for this chat**, **Always allow** or **Deny**.
+  *Allow for this chat* lasts until you start a new chat. You can turn the question off in Settings and review the
+  sites you always allow.
+* A chat works only in its own window: on the tab you were looking at when you sent a message, and on tabs it opens.
+  Starting a new chat takes back the tabs the old one was given.
 * Pick a model in Settings (Opus, Sonnet, Haiku, Fable, or your Claude Code default).
 * Behind the scenes the sidebar runs a headless `claude -p` session on your login. That session has **no shell
   or file tools** (`--tools ""`), loads **none of your Claude Code settings, hooks or plugins**
@@ -228,14 +231,17 @@ Letting an AI drive your browser is powerful, so read this section carefully.
   or payment details.
 * **Terminal Claude Code has your normal Claude Code permissions** and can only use its own or shared tabs. There is
   no per-site prompt on this side; Claude Code's own tool-approval prompts are the gate.
-* `javascript_tool` runs JavaScript in the page, with the page's own privileges. On pages whose Content Security
-  Policy blocks `eval`, it runs in the add-on's content script instead, but only when the browser itself reports
-  the block.
+* `javascript_tool` runs JavaScript in the page, with the page's own privileges and nothing more. On pages whose
+  Content Security Policy blocks `eval` it doesn't run at all, and Claude uses the other tools there instead.
+* **Not in private windows.** ffclaude can't be enabled in private windows, so nothing from them reaches Claude.
 * **The link between Claude Code and the browser is private to your user account.** On Linux and macOS it's a
-  Unix socket in a folder only you can open (mode 0700). On Windows it's a localhost TCP port, and every connection
-  must first present a random 256-bit token stored in your profile folder.
+  Unix socket in a folder only you can open (mode 0700). On Windows it's a localhost TCP port: before anything else,
+  each side proves it knows a random 256-bit secret stored in your profile folder, without sending the secret
+  itself, so other users on the same PC can neither use the bridge nor pose as it.
 * `file_upload` only reads files from the folder Claude Code started in, or the temp folder (see
-  [Configuration](#configuration)).
+  [Configuration](#configuration)). If Claude Code started in your home folder (or above it), that folder doesn't
+  count, so your whole home folder isn't open to uploads. Links that lead outside these folders, hard links and
+  network paths are refused, and a file that is swapped while it's being opened isn't read.
 * Screenshots Claude saves to disk and the bridge log stay in ffclaude's cache folder.
 
 Found a security problem? Please see [SECURITY.md](SECURITY.md).
@@ -349,8 +355,9 @@ Claude Code has the `zen-browser` server, and whether a browser is connected to 
   `claude mcp get zen-browser` should list the server. Run `/mcp` in Claude Code to reconnect.
 * **The sidebar can't find `claude`.** Set `claude_path` in the config file, or run the installer again from a
   terminal where `claude` works.
-* **`file_upload` refuses a file.** Copy the file into the folder Claude Code was started in, or add its folder to
-  `FFCLAUDE_UPLOAD_ROOTS`.
+* **`file_upload` refuses a file.** Copy the file into the folder Claude Code was started in (a project folder:
+  your home folder doesn't count), or add its folder to `FFCLAUDE_UPLOAD_ROOTS`. A file with hard links can't be
+  uploaded; upload a copy of it.
 * **Clicks or typing do nothing on a site.** See [Input is simulated](#input-is-simulated). Try asking Claude to use
   `form_input`, keyboard actions or `javascript_tool` instead.
 

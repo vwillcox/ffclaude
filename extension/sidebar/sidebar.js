@@ -1350,7 +1350,7 @@ function initSidebar() {
           if (!ui.pendingPerms.has(entry)) return;
           ui.pendingPerms.delete(entry);
           card.remove();
-          if (choice === 'once') model.notice('info', `Allowed Claude on ${host}.`);
+          if (choice === 'once') model.notice('info', `Allowed Claude on ${host} for this chat.`);
           else if (choice === 'always') model.notice('info', `Always allowed on ${host}. You can change this in Settings.`);
           else model.notice('info', `Not allowed on ${host}.`);
           resolve(choice);
@@ -1364,16 +1364,27 @@ function initSidebar() {
         actions.appendChild(b);
         return b;
       };
-      const first = btn('Allow once', 'once', 'primary');
-      btn('Always allow', 'always', 'secondary');
-      btn('Deny', 'deny', 'ghost');
+      const buttons = [
+        btn('Allow for this chat', 'once', 'primary'),
+        btn('Always allow', 'always', 'secondary'),
+        btn('Deny', 'deny', 'ghost'),
+      ];
       card.appendChild(actions);
       ui.pendingPerms.add(entry);
       els.log.appendChild(card);
       ui.stick = true;
       updateEmpty();
       queueFlush();
-      if (document.hasFocus()) first.focus({ preventScroll: true });
+      // Claude decides when this card appears, so a click or key press meant for something else must not answer it:
+      // the buttons wake up after a moment (as Firefox's own permission prompts do), and focus never jumps to them.
+      // If the user isn't typing, focus goes to the card itself; Tab then reaches the buttons.
+      for (const b of buttons) b.disabled = true;
+      card.tabIndex = -1;
+      setTimeout(() => {
+        for (const b of buttons) b.disabled = false;
+        const typing = document.activeElement && ['TEXTAREA', 'INPUT', 'SELECT'].includes(document.activeElement.tagName);
+        if (document.hasFocus() && !typing && ui.pendingPerms.has(entry)) card.focus({ preventScroll: true });
+      }, 600);
     });
   }
 
@@ -1497,8 +1508,11 @@ function initSidebar() {
 
   /* ---------------------------------------------------------- event wiring */
 
-  browser.runtime.onMessage.addListener((msg) => {
+  browser.runtime.onMessage.addListener((msg, sender) => {
     if (!msg || typeof msg !== 'object') return undefined;
+    // Only the background (and other extension pages) talk to the sidebar. A message from a tab comes from a content
+    // script running in a web page: never let it show status text, stop chats or ask for permissions.
+    if (!sender || sender.tab || sender.id !== browser.runtime.id) return undefined;
     switch (msg.type) {
       case 'chat_event':
         if (ui.chatId && msg.chatId === ui.chatId) model.handleEvent(msg.event);

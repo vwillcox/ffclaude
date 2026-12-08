@@ -11,6 +11,7 @@ uses a fake `claude` script, so the real Claude Code CLI is never run.
 
 import base64
 import hashlib
+import importlib.util
 import itertools
 import json
 import os
@@ -635,6 +636,90 @@ class McpServerTests(BridgeTestCase):
         self.assertEqual(info["name"], "icon.svg")
         self.assertEqual(info["mime"], "image/svg+xml")
         self.assertEqual(info["size"], os.path.getsize(icon))
+
+    def test_file_upload_refuses_hard_links(self):
+        # In a shared temp folder, another user could hard-link one of this user's private files under an innocent
+        # name (macOS has no protected_hardlinks), and the path check alone would pass.
+        original = os.path.join(self.sb.work, "original.txt")
+        with open(original, "w") as f:
+            f.write("private")
+        alias = os.path.join(self.sb.work, "alias.png")
+        os.link(original, alias)
+        result = self.mcp.call("file_upload", {"tabId": 1, "ref": "ref_1", "paths": [alias]})
+        self.assertTrue(result.get("isError"), text_of(result))
+        self.assertIn("hard links", text_of(result))
+        self.assertFalse([c for c in self.ext.tool_calls if c["tool"] == "file_upload"])
+
+
+def load_bridge():
+    """The bridge as a module, for testing its helpers directly (importing it runs nothing)."""
+    spec = importlib.util.spec_from_file_location("ffclaude_bridge_under_test", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class UploadSafetyTests(unittest.TestCase):
+    def setUp(self):
+        self.bridge = load_bridge()
+        self.root = os.path.realpath(tempfile.mkdtemp(prefix="ffclaude-upload-"))
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.allowed = os.path.join(self.root, "allowed")
+        self.outside = os.path.join(self.root, "outside")
+        os.makedirs(self.allowed)
+        os.makedirs(self.outside)
+        self.private = os.path.join(self.outside, "private.txt")
+        with open(self.private, "w") as f:
+            f.write("private")
+
+    @unittest.skipIf(os.name == "nt", "Windows temp folders are per user, so there is no one to race")
+    def test_a_file_swapped_after_the_check_is_not_read(self):
+        # What winning the race would look like: the checked path now opens a file outside the allowed folders.
+        with self.assertRaises(ValueError) as cm:
+            self.bridge._read_upload("upload.txt", self.private, [self.allowed])
+        self.assertIn("changed while it was being opened", str(cm.exception))
+
+    @unittest.skipIf(os.name == "nt", "Windows temp folders are per user, so there is no one to race")
+    def test_a_link_swapped_in_after_the_check_is_not_followed(self):
+        link = os.path.join(self.allowed, "photo.png")
+        os.symlink(self.private, link)
+        with self.assertRaises(OSError):
+            self.bridge._read_upload("photo.png", link, [self.allowed])
+
+    def test_a_starting_folder_that_holds_the_home_folder_is_not_a_root(self):
+        home = os.path.join(self.root, "home")
+        project = os.path.join(home, "project")
+        os.makedirs(project)
+        saved_cwd = os.getcwd()
+        saved = {k: os.environ.get(k) for k in ("HOME", "USERPROFILE")}
+        try:
+            os.environ["HOME"] = os.environ["USERPROFILE"] = home
+            for folder in (self.root, home):  # contains the home folder, is the home folder
+                os.chdir(folder)
+                root, why = self.bridge._cwd_root()
+                self.assertIsNone(root, folder)
+                self.assertIn("home folder", why)
+                self.assertNotIn(os.path.realpath(folder), self.bridge.upload_roots())
+            os.chdir(project)
+            self.assertEqual(self.bridge._cwd_root()[0], os.path.realpath(project))
+        finally:
+            os.chdir(saved_cwd)
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    def test_windows_network_paths_are_refused_before_any_file_access(self):
+        saved = self.bridge.WINDOWS
+        self.bridge.WINDOWS = True
+        try:
+            for path in (r"\\evil.example\share\a.png", "//evil.example/share/a.png", r"\\?\UNC\evil\s\a.png",
+                         r"\\.\pipe\x"):
+                self.assertTrue(self.bridge._is_network_path(path), path)
+            self.assertFalse(self.bridge._is_network_path(r"C:\Users\me\a.png"))
+        finally:
+            self.bridge.WINDOWS = saved
 
 
 class McpConnectionTests(BridgeTestCase):

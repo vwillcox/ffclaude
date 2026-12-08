@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+### Security
+
+Hardening from a security review of 0.0.2. Please update; details will follow once the fixed release is out.
+
+* **`javascript_tool` only ever runs code with the page's own privileges.** On pages whose Content Security Policy
+  forbids that, it now returns an error and suggests `read_page`, `find`, `get_page_text`, `form_input` and
+  `computer` actions instead.
+* **Site permission is checked again where the action happens.** If a tab moves to another site during a call
+  (a redirect, back or forward), the rest of the call is refused; the next call asks about the new site.
+* **"Allow once" is now "Allow for this chat"**: a sidebar chat's permission no longer carries over to other chats or
+  to terminal sessions, and is forgotten when the chat is closed. The buttons of a permission request can't be
+  pressed for a moment after it appears, and it no longer takes the keyboard focus from a text field.
+* **Sidebar chats only see and use tabs in their own window.** Closing a chat gives back the tabs it was shared.
+* **Page titles and URLs are quoted** when they are passed to Claude (`tabs_context`, the sidebar's
+  `<browser_context>`), so a page can't make them look like instructions or other tabs.
+* **ffclaude no longer runs in private windows.**
+* **Windows (TCP):** the bridge and its clients now both prove they know the shared secret, without sending it.
+  **After updating, restart the browser** so the bridge and Claude Code's MCP server use the same version.
+* **`file_upload`:** if Claude Code was started in your home folder (or above it), that folder no longer counts as
+  an allowed upload folder. Hard links and Windows network paths are refused, and the file is checked as it is
+  opened, not before.
+* **Release workflow:** signing and publishing run in separate jobs, so no single job holds both the signing keys
+  and the right to publish; actions are pinned by commit and web-ext by exact version; unsigned files are never
+  published.
+
+### Fixes
+
+* Sidebar (Windows): the `claude` command is now resolved with the same `PATH` it is run with.
+* `read_network_requests` no longer shows requests from the site a tab was on before it was shared with Claude.
+* **Stop** is checked between the key presses of a single `key` action.
+
 ### Documentation
 
 * The signed 0.0.2 add-on is out ([release](https://github.com/vwillcox/ffclaude/releases/tag/v0.0.2)). The README
