@@ -240,12 +240,14 @@ def install(args):
     xpi = os.path.relpath(XPI, ROOT)
     print("""
 Next steps
-  1. Let the browser install unsigned add-ons: open about:config and set
-     xpinstall.signatures.required = false   (Zen, Firefox Developer Edition/Nightly/ESR, LibreWolf,
-     Floorp, Waterfox). Regular Firefox ignores it: there, load the add-on from about:debugging instead.
-  2. Install the add-on: about:addons -> gear icon -> Install Add-on From File... -> %s
-  3. Restart Claude Code sessions (or run /mcp) so they pick up the "%s" tools.
-  4. Open the sidebar with the toolbar button or %s.
+  1. Install the add-on, signed by Mozilla: download ffclaude-<version>.xpi from
+       https://github.com/vwillcox/ffclaude/releases/latest
+     and open it in your browser (or about:addons -> gear icon -> Install Add-on From File...).
+     It works in regular Firefox, Zen and the other Firefox-based browsers, and updates itself.
+     (Your own unsigned build is %s: set xpinstall.signatures.required = false in about:config
+     first. Regular Firefox ignores that setting; load it from about:debugging there.)
+  2. Restart Claude Code sessions (or run /mcp) so they pick up the "%s" tools.
+  3. Open the sidebar with the toolbar button or %s.
 """ % (xpi, MCP_NAME, "Ctrl+Option+C" if MACOS else "Ctrl+Alt+C"))
 
 

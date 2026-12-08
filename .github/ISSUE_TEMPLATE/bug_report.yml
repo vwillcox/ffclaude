@@ -173,7 +173,8 @@ body:
     attributes:
       label: How did you install the add-on?
       options:
-        - about:addons → Install Add-on From File (unsigned add-ons allowed)
+        - Signed ffclaude-<version>.xpi from a GitHub release
+        - My own build (dist/ffclaude.xpi) with unsigned add-ons allowed
         - about:debugging → Load Temporary Add-on
         - A copy I signed myself
         - Other

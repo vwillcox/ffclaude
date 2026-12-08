@@ -2,6 +2,7 @@
 
 [![tests](https://github.com/vwillcox/ffclaude/actions/workflows/tests.yml/badge.svg)](https://github.com/vwillcox/ffclaude/actions/workflows/tests.yml)
 ![version](https://img.shields.io/badge/version-0.0.2-orange)
+[![signed release](https://img.shields.io/github/v/release/vwillcox/ffclaude?label=signed%20release&color=brightgreen)](https://github.com/vwillcox/ffclaude/releases/latest)
 ![status](https://img.shields.io/badge/status-early%20preview-yellow)
 [![license](https://img.shields.io/badge/license-MPL--2.0-blue)](LICENSE)
 
@@ -16,11 +17,16 @@ browsers. It works in two ways:
 **No API key is needed.** Everything runs through your own [Claude Code](https://claude.com/claude-code) CLI
 and your Claude login, so it uses your Pro/Max plan rather than pay-per-token API billing.
 
+**The add-on is signed by Mozilla.** Download it from the
+[latest release](https://github.com/vwillcox/ffclaude/releases/latest) (see [Install](#install)).
+
 ![Claude Code filling in a form in Zen, with the orange "Claude Code" tab group and the on-page Stop button](docs/screenshots/claude-code.png)
 
 > [!IMPORTANT]
 > **ffclaude 0.0.2 is an early preview.** Read [Known issues](#known-issues-and-limitations) before you install it. In short:
-> * The add-on is **not signed by Mozilla**. You have to allow unsigned add-ons, which **regular Firefox doesn't allow**.
+> * The add-on is now **signed by Mozilla**. Get `ffclaude-<version>.xpi` from the
+>   [latest release](https://github.com/vwillcox/ffclaude/releases/latest): it installs in **regular Firefox** as
+>   well as Zen and the other Firefox-based browsers, with no `about:config` change, and updates itself.
 > * Day-to-day use has been in **Zen on Linux**, and the sidebar has been used by hand in **Zen on macOS**. The automated end-to-end tests (every tool, in a real browser) also
 >   pass in Zen on macOS, and on Linux in Firefox, Firefox Developer Edition, Nightly, ESR, LibreWolf, Floorp and
 >   Waterfox. Windows passes the unit tests but hasn't been tried in a browser.
@@ -68,7 +74,7 @@ All four come from Zen 1.25 on Linux and show a real session (the sidebar chat u
 | **Zen** (Windows) | 🟡 Should work; not tried yet |
 | **Firefox Developer Edition, Nightly, ESR** (Linux) | ✅ End-to-end suite passes: Developer Edition 162, Nightly 164, ESR 153.8 |
 | **LibreWolf, Floorp, Waterfox** (Linux) | ✅ End-to-end suite passes: LibreWolf 161.0.1, Floorp 12.21.4, Waterfox 153.9 |
-| **Firefox (regular release)** | ⚠️ Works (end-to-end suite passes in Firefox 161), but it won't install an unsigned add-on: load it temporarily from `about:debugging` after each restart, or [sign it yourself](#the-add-on-isnt-signed) |
+| **Firefox (regular release)** | ✅ End-to-end suite passes in Firefox 161. Install the [signed release](#3-install-the-add-on); it won't take an unsigned build of your own ([why](#builds-from-source-arent-signed)) |
 | **Flatpak / Snap browsers** | ⚠️ The sandbox gets in the way. See [Flatpak and Snap browsers](#flatpak-and-snap-browsers) |
 | **Linux** (any distribution) | ✅ Tested on Arch Linux; nothing is distribution-specific |
 | **macOS** | ✅ Installed and used by hand (Zen); end-to-end suite passes; installer and unit tests pass in CI |
@@ -78,7 +84,8 @@ All four come from Zen 1.25 on Linux and show a real session (the sidebar chat u
 You also need **Python 3.9+** (standard library only, nothing to `pip install`), **Claude Code** installed
 and logged in (`claude` works in a terminal), and a browser based on **Firefox 142 or newer**.
 
-For every browser except Firefox's regular release, first [allow unsigned add-ons](#3-allow-unsigned-add-ons).
+The [signed add-on from the latest release](#3-install-the-add-on) installs in all of them with no `about:config`
+change. Only a build of your own needs [unsigned add-ons allowed](#installing-your-own-build-unsigned).
 "End-to-end suite passes" means `tests/e2e.py` drove every tool in that browser; day-to-day use has mostly been in Zen.
 
 If you try it somewhere marked 🟡, or in a browser that isn't listed, please
@@ -105,7 +112,8 @@ run the bridge from it.
 
 The installer only touches your user account (no admin rights) and is safe to run again. It:
 
-1. packages the extension as `dist/ffclaude.xpi`;
+1. packages the extension as `dist/ffclaude.xpi` (an unsigned build of your checkout; most people install the
+   signed release instead, see step 3);
 2. registers the native-messaging host `ffclaude_bridge`, which lets the browser start the bridge:
    * **Linux:** `~/.mozilla/native-messaging-hosts/`, which Firefox, Zen, Floorp, LibreWolf and Waterfox all read
      (also new installs that keep their profile under `~/.config`), plus `~/.librewolf/…` and `~/.waterfox/…` if
@@ -115,26 +123,32 @@ The installer only touches your user account (no admin rights) and is safe to ru
 3. saves the location of your `claude` CLI (and your `PATH`) in ffclaude's config file;
 4. runs `claude mcp add --scope user zen-browser -- <python> <path>/native-host/ffclaude_bridge.py mcp`.
 
-### 3. Allow unsigned add-ons
+### 3. Install the add-on
 
-> [!TIP]
-> If the [latest release](https://github.com/vwillcox/ffclaude/releases/latest) has a **signed**
-> `ffclaude-<version>.xpi`, skip this step and open that file in step 4 instead. A signed copy installs in regular
-> Firefox too, and updates itself.
+Download **`ffclaude-<version>.xpi`** from the [latest release](https://github.com/vwillcox/ffclaude/releases/latest)
+and open it in your browser: click it in the browser's downloads list, drag it onto a browser window, or go to
+`about:addons` → ⚙ (gear icon) → **Install Add-on From File…**. Then click **Add**.
 
-Open `about:config` in the browser, accept the warning, search for `xpinstall.signatures.required` and set it to
-**`false`**. Zen, Firefox Developer Edition, Nightly, ESR, LibreWolf, Floorp and Waterfox respect this setting;
-regular Firefox ignores it ([why, and what else you can do](#the-add-on-isnt-signed)).
-
-### 4. Install the add-on
-
-`about:addons` → ⚙ (gear icon) → **Install Add-on From File…** → choose `dist/ffclaude.xpi`.
-On Linux you can also run `zen-browser dist/ffclaude.xpi`.
+The release add-on is **signed by Mozilla**. It installs in regular Firefox, Zen, Firefox Developer Edition,
+Nightly, ESR, LibreWolf, Floorp and Waterfox without any `about:config` change (each of these, on Linux, loaded the
+signed 0.0.2 with signature checks on), and it **updates itself** when a new release comes out. After an update,
+`git pull` and run the installer again so the bridge matches the add-on.
 
 Firefox will warn that the add-on can **access your data for all websites** and **exchange messages with programs
 other than Firefox**. ffclaude needs both: the first to read and act on pages, the second to talk to Claude Code.
 
-### 5. Restart Claude Code
+#### Installing your own build (unsigned)
+
+To run the add-on from your checkout instead (to try changes that aren't released yet, say), install the
+`dist/ffclaude.xpi` that the installer builds. It isn't signed, so first let the browser accept unsigned add-ons:
+open `about:config`, accept the warning, search for `xpinstall.signatures.required` and set it to **`false`**. Zen,
+Firefox Developer Edition, Nightly, ESR, LibreWolf, Floorp and Waterfox respect this setting; regular Firefox ignores
+it ([why, and what else you can do](#builds-from-source-arent-signed)). Then install `dist/ffclaude.xpi` the same way
+(on Linux you can also run `zen-browser dist/ffclaude.xpi`). It has the same add-on id as the release, so it replaces
+a release copy; and because it has the same `update_url`, a newer release replaces it in turn when the browser checks
+for updates.
+
+### 4. Restart Claude Code
 
 Restart any running Claude Code sessions (or run `/mcp` in them) so they load the `zen-browser` tools.
 
@@ -228,13 +242,15 @@ Found a security problem? Please see [SECURITY.md](SECURITY.md).
 
 ## Known issues and limitations
 
-### The add-on isn't signed
+### Builds from source aren't signed
 
-Mozilla only lets unsigned add-ons into browsers that allow it (`xpinstall.signatures.required = false`): Zen,
-Firefox Developer Edition, Nightly, ESR, unbranded builds, LibreWolf, Floorp and Waterfox. **Regular Firefox refuses
-them**, whatever that setting says (checked in Firefox 161: the add-on never starts). Everything works once it's
-loaded, though: the full end-to-end suite passes in Firefox 161 with the add-on loaded temporarily. Your options
-there:
+The add-on on the [GitHub releases](https://github.com/vwillcox/ffclaude/releases) is signed by Mozilla (since
+0.0.2) and installs anywhere. It's signed as *unlisted*, so it has no page on addons.mozilla.org: get it from GitHub.
+
+A build of your own checkout (`dist/ffclaude.xpi`, or the `extension` folder) isn't signed. Mozilla only lets
+unsigned add-ons into browsers that allow it (`xpinstall.signatures.required = false`): Zen, Firefox Developer
+Edition, Nightly, ESR, unbranded builds, LibreWolf, Floorp and Waterfox. **Regular Firefox refuses them**, whatever
+that setting says (checked in Firefox 161: the add-on never starts). To run your own build there:
 
 * load it for the current session from `about:debugging` → *This Firefox* → *Load Temporary Add-on…* →
   `extension/manifest.json` (it's removed when Firefox restarts);
@@ -242,8 +258,6 @@ there:
   create API keys on [addons.mozilla.org](https://addons.mozilla.org/developers/addon/api/key/), then run
   `npx web-ext sign --channel=unlisted --source-dir extension`. Unlisted signing is automatic and private, but if
   you change the id, also change `EXT_ID` in `install.py` and run it again.
-
-A signed release may come later. It isn't on addons.mozilla.org yet.
 
 ### Mostly used in Zen
 

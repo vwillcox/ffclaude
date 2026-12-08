@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Documentation
+
+* The signed 0.0.2 add-on is out ([release](https://github.com/vwillcox/ffclaude/releases/tag/v0.0.2)). The README
+  and `install.py` now point to the signed `.xpi` on the latest GitHub release as the way to install, in regular
+  Firefox too. Installing your own unsigned build is described separately.
+* The bug report form asks whether you run the signed release or your own build.
+* `docs/RELEASING.md`: check that a file downloaded from the Developer Hub is really signed before publishing it.
+
 ## 0.0.2 (2026-12-07)
 
 ### Highlights

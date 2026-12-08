@@ -60,9 +60,11 @@ should `git pull` and re-run `install.py` so the bridge matches the add-on.
   next version. Don't reuse the number.
 * **Mozilla can hold an add-on for manual review**, so signing occasionally takes longer than the workflow waits.
   The version is still uploaded. When it's approved, download the signed file from the add-on's page in the
-  Developer Hub and publish it by hand:
+  Developer Hub and publish it by hand. Until approval, that page offers your **unsigned** upload under the same
+  name, so check the download first: a signed file has a `META-INF/` folder (`cose.sig`, `mozilla.rsa`):
 
   ```bash
+  unzip -l ~/Downloads/the-signed-file.xpi | grep META-INF/   # no output = not signed yet; don't publish it
   python3 tools/release.py assets v0.0.2 ~/Downloads/the-signed-file.xpi dist/release
   gh release create v0.0.2 --verify-tag --title "ffclaude 0.0.2" --notes-file dist/release/notes.md \
       dist/release/ffclaude-0.0.2.xpi dist/release/updates.json
