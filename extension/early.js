@@ -1,10 +1,11 @@
 'use strict';
 /*
- * ffclaude early console capture. Runs at document_start in every top-level page, before page scripts, so
- * console output and errors from page load are captured in tabs Claude controls. It immediately asks the
- * background script whether this tab is one Claude controls; if not, it removes its hooks and discards what it
- * buffered (within milliseconds of the page starting). When content.js is injected it takes over the buffer
- * and sets `claimed`, which keeps the hooks in place.
+ * ffclaude early console capture. While Claude has at least one tab, the background registers this script
+ * (contentScripts.register) to run at document_start in top-level pages, before page scripts, so console output
+ * and errors from page load are captured in Claude's tabs. With no Claude tabs it isn't registered, so it doesn't
+ * run at all. In a tab that isn't Claude's it asks the background, then removes its hooks and discards what it
+ * buffered (within milliseconds of the page starting). When content.js is injected it takes over the buffer and
+ * sets `claimed`, which keeps the hooks in place.
  */
 (() => {
   if (window !== window.top || window.__ffclaudeEarly) return;

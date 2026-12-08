@@ -10,7 +10,7 @@
       "strict_min_version": "142.0",
       "update_url": "https://github.com/vwillcox/ffclaude/releases/latest/download/updates.json",
       "data_collection_permissions": {
-        "required": ["websiteContent"]
+        "required": ["websiteContent", "browsingActivity"]
       }
     }
   },
@@ -24,13 +24,6 @@
     "webRequest",
     "webNavigation",
     "menus"
-  ],
-  "content_scripts": [
-    {
-      "matches": ["<all_urls>"],
-      "js": ["early.js"],
-      "run_at": "document_start"
-    }
   ],
   "background": {
     "scripts": ["background.js"],
@@ -51,6 +44,9 @@
     "_execute_sidebar_action": {
       "suggested_key": { "default": "Ctrl+Alt+C", "mac": "MacCtrl+Alt+C" },
       "description": "Open or close the Claude sidebar"
+    },
+    "stop-claude": {
+      "description": "Stop Claude in the current tab"
     }
   },
   "icons": {

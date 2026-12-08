@@ -1047,7 +1047,9 @@ function initSidebar() {
   const $ = (id) => document.getElementById(id);
   const els = {
     banner: $('bridgeBanner'),
+    bridgeTitle: $('bridgeTitle'),
     bridgeError: $('bridgeError'),
+    bridgeHint: $('bridgeHint'),
     retryBtn: $('retryBtn'),
     newChatBtn: $('newChatBtn'),
     settingsBtn: $('settingsBtn'),
@@ -1412,6 +1414,9 @@ function initSidebar() {
     ui.status = {
       bridgeConnected: !!s.bridgeConnected,
       bridgeError: typeof s.bridgeError === 'string' ? s.bridgeError : '',
+      versionProblem: s.versionProblem && typeof s.versionProblem.text === 'string'
+        ? { level: s.versionProblem.level === 'error' ? 'error' : 'warn', text: s.versionProblem.text }
+        : null,
       mcpTabs: Array.isArray(s.mcpTabs) ? s.mcpTabs : [],
       stoppedTabs: Array.isArray(s.stoppedTabs) ? s.stoppedTabs : [],
     };
@@ -1421,8 +1426,22 @@ function initSidebar() {
 
   function renderBanner() {
     const s = ui.status;
-    els.banner.hidden = !s || s.bridgeConnected;
-    if (s && !s.bridgeConnected) els.bridgeError.textContent = s.bridgeError || 'The ffclaude bridge is not running.';
+    const problem = s && s.bridgeConnected ? s.versionProblem : null;
+    els.banner.hidden = !s || (s.bridgeConnected && !problem);
+    els.banner.classList.toggle('info', !!problem && problem.level === 'warn');
+    if (!s || els.banner.hidden) return;
+    if (problem) {
+      // The add-on updated itself but the bridge (a git checkout) didn't, or the other way round.
+      els.bridgeTitle.textContent = problem.level === 'error' ? 'ffclaude needs updating' : 'ffclaude versions differ';
+      els.bridgeError.textContent = problem.text;
+      els.bridgeHint.hidden = true;
+      if (!els.retryBtn.disabled) els.retryBtn.textContent = 'Reconnect';
+    } else {
+      els.bridgeTitle.textContent = 'Claude Code isn’t connected';
+      els.bridgeError.textContent = s.bridgeError || 'The ffclaude bridge is not running.';
+      els.bridgeHint.hidden = false;
+      if (!els.retryBtn.disabled) els.retryBtn.textContent = 'Retry';
+    }
   }
 
   function describeTabLocation(tab) {
@@ -1586,13 +1605,15 @@ function initSidebar() {
   els.settingsDone.addEventListener('click', () => { showView('chat'); els.settingsBtn.focus(); });
 
   els.retryBtn.addEventListener('click', async () => {
+    // With a version problem the bridge is running, but an old copy: Reconnect starts the updated one.
+    const restart = !!(ui.status && ui.status.bridgeConnected && ui.status.versionProblem);
     els.retryBtn.disabled = true;
     els.retryBtn.textContent = 'Connecting…';
-    try { await browser.runtime.sendMessage({ type: 'reconnect_bridge' }); } catch { /* ignore */ }
+    try { await browser.runtime.sendMessage({ type: 'reconnect_bridge', restart }); } catch { /* ignore */ }
     setTimeout(async () => {
-      await refreshStatus();
       els.retryBtn.disabled = false;
-      els.retryBtn.textContent = 'Retry';
+      await refreshStatus();
+      renderBanner();
     }, 1500);
   });
 

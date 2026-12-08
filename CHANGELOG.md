@@ -1,5 +1,44 @@
 # Changelog
 
+## Unreleased
+
+### Highlights
+
+* **The add-on and the bridge check each other's version.** The add-on updates itself, but the bridge is your git
+  checkout, so the two can drift apart. When they do, the sidebar shows **ffclaude versions differ** with what to run,
+  and Claude Code passes the same advice on; after updating, press **Reconnect** in the sidebar instead of
+  restarting the browser. A Claude Code session started from a newer or older checkout than the bridge running in
+  the browser is told too. If a future version can't work with the other side at all, ffclaude says which side to
+  update instead of failing in confusing ways.
+* **Stop controls a web page can't hide.** Right-click a tab (or the toolbar button) → **Stop Claude in this tab**,
+  or set a shortcut for **Stop Claude in the current tab** in Manage Extension Shortcuts. Stop now also lasts through
+  an add-on update, keeps Claude from closing the tab, and the on-page pill shows while Claude reads a page too, not
+  only while it clicks or types.
+* **Privacy, spelled out.** A new README section, [What Claude sees, and where it goes](README.md#what-claude-sees-and-where-it-goes),
+  lists what reaches Anthropic through your Claude Code session (including the title and URL of the tab you're
+  looking at, with each sidebar message) and what stays on your computer (sidebar transcripts in
+  `~/.claude/projects/`). The add-on now also declares **browsing activity** in Firefox's data-sharing list, next to
+  website content, so **Firefox asks you to approve the update** to this version.
+
+### Performance
+
+* **Nothing runs on your pages unless Claude has tabs.** ffclaude no longer injects a script into every page, and
+  it only listens to network requests and page loads in the tabs Claude is using (until now it saw every request
+  in the browser).
+* `read_page` with a small `depth` no longer walks the whole page; on large pages it is much faster.
+* The sidebar's background Claude Code process ends after **10 minutes** idle instead of 30 (the next message picks
+  the conversation up again), and the bridge checks on it about once a second instead of twenty times.
+
+### Fixes
+
+* `read_page` says when it stopped because the page has too many elements, instead of blaming the character limit.
+* A sidebar chat can no longer close tabs in another window.
+
+### Development
+
+* GitHub Actions: every action updated to its Node 24 release (no more Node 20 deprecation warnings).
+* End-to-end tests: `--addon-version` packages the add-on as another version, to test the version advice.
+
 ## 0.0.3 (2026-12-08)
 
 ### Security

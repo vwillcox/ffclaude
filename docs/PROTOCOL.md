@@ -25,8 +25,8 @@ value is the path of the manifest file. The manifest's `path` is a small launche
 
 | Direction | Message |
 |---|---|
-| ext → host | `{type:"hello", version}` — sent on connect |
-| host → ext | `{type:"hello_ack", version, socket}` — `socket` = path of the host's Unix socket |
+| ext → host | `{type:"hello", version, protocol}` — sent on connect |
+| host → ext | `{type:"hello_ack", version, protocol, socket}` — `socket` = path of the host's endpoint |
 | host → ext | `{type:"ping"}`; ext answers `{type:"pong"}` |
 | host → ext | `{type:"blob_chunk", blobId, seq, data, done}` — file bytes (base64 text) for `file_upload`, split so each message stays < 1 MB (use ≤ 700 000 chars of `data` per chunk). Sent **before** the `tool_call` that references the blob. `seq` starts at 0; the last chunk has `done:true`. |
 | host → ext | `{type:"tool_call", id, tool, args, scope, chatId?, files?}` — `id` is a unique string chosen by the host; `scope` is `"mcp"` or `"sidebar"`; `chatId` (sidebar scope only) = the sidebar chat whose session made the call, so the extension asks for site permission and opens tabs in that chat's window; `files` (file_upload only) = `[{name, mime, blobId}]` |
@@ -37,6 +37,14 @@ value is the path of the manifest file. The manifest's `path` is a small launche
 | host → ext | `{type:"chat_event", chatId, event}` — one JSON object from `claude`'s stream-json stdout, sanitised (see §3) |
 | host → ext | `{type:"chat_exit", chatId, code, signal, stderr}` — the chat process ended (`stderr` = last ~4 KB) |
 | host → ext | `{type:"chat_error", chatId, error}` — could not start/feed the process (e.g. `claude` not found) |
+
+**Versions.** The add-on updates itself; the bridge is a git checkout the user updates by hand, so the two can differ.
+`version` is each side's release version. `protocol` (an integer, currently **1**) is the version of these messages:
+it is raised, in `BRIDGE_PROTOCOL` of both `background.js` and `ffclaude_bridge.py`, only for a change the other side
+can't handle. Bridges before 0.0.4 send no `protocol`; they speak 1. When the protocols differ, the add-on refuses
+tool calls and chat messages with an error naming the side to update. When only the versions differ, it keeps
+working, the sidebar shows a notice, and terminal sessions get the advice appended to `tabs_context` results. The
+host logs a mismatch to `bridge.log`.
 
 ## 2. MCP server ⇄ native host (local socket)
 
@@ -64,7 +72,12 @@ value is the path of the manifest file. The manifest's `path` is a small launche
 | Direction | Message |
 |---|---|
 | MCP → host | `{id, tool, args, scope, chatId?, files?}` — `files` = `[{name, mime, data}]` with base64 `data` (file_upload only) |
-| host → MCP | `{id, result}` (CallToolResult shape) or `{id, error}` (string) |
+| host → MCP | `{id, result, version}` (CallToolResult shape) or `{id, error, version}` (string) |
+
+`version` is the host's release version (hosts before 0.0.4 don't send it). The host keeps running when the user
+updates the checkout, so an MCP server started afterwards can be newer than it, or, if the browser was restarted, older.
+When the versions differ, the MCP server appends advice to its first tool result: restart the browser (or press
+Reconnect in the sidebar) when the host is older, restart the Claude Code session when it is newer.
 
 `scope` comes from the MCP server's environment: `FFCLAUDE_SCOPE=sidebar` for the sidebar's headless session, otherwise `"mcp"`. A sidebar session's server also gets `FFCLAUDE_CHAT=<chatId>` and adds `"chatId"` to each request; the host passes it on in `tool_call` (sidebar scope only).
 
@@ -92,7 +105,7 @@ env: inherited, with PATH from the config file prepended
   `%LOCALAPPDATA%\ffclaude\cache` and `%LOCALAPPDATA%\ffclaude\data`.
 * `claude_path` and `PATH` come from `<config dir>/config.json` (`{"claude_path": "...", "path": "..."}`, written by install.sh); fallback: `shutil.which("claude")`, then `~/.local/bin/claude`, `~/.claude/local/claude`. On Windows: `claude.exe` on PATH, `%USERPROFILE%\.local\bin\claude.exe`, then `claude` on PATH. A Windows `.cmd`/`.bat` (npm's `claude.cmd`) is never run directly, because cmd.exe mangles arguments with quotes and newlines: the host runs the `node …\@anthropic-ai\claude-code\cli.js` it wraps instead, or reports an error.
 * Sanitising stdout events before forwarding: replace base64 image payloads (any object with `"type":"image"`: its `source.data` or `data`) with the string `"[image omitted]"`; truncate any string longer than 20 000 chars; if the encoded message would still exceed ~900 KB, send `{type:"ffclaude_truncated", original_type}` instead.
-* Stop = SIGINT, then SIGTERM after 3 s, then SIGKILL (process group) after 3 more. On Windows, which cannot send SIGINT to a child, Stop ends the process at once; the session stays resumable. The process is started in its own session (POSIX) or with `CREATE_NO_WINDOW` (Windows). Idle chat processes are terminated after 30 minutes. When the browser disconnects (stdin EOF) the host kills all chat processes and exits.
+* Stop = SIGINT, then SIGTERM after 3 s, then SIGKILL (process group) after 3 more. On Windows, which cannot send SIGINT to a child, Stop ends the process at once; the session stays resumable. The process is started in its own session (POSIX) or with `CREATE_NO_WINDOW` (Windows). Idle chat processes are terminated after 10 minutes (`FFCLAUDE_IDLE_TIMEOUT`); the next message resumes the session in a new one. A chat process's exit is polled with back-off (up to 1 s) while it runs, and quickly once its output has closed. When the browser disconnects (stdin EOF) the host kills all chat processes and exits.
 
 Event shapes the sidebar must handle (see `tests/fixtures/sample-stream.jsonl` for a real capture):
 
@@ -137,16 +150,20 @@ Sidebar → background (`browser.runtime.sendMessage`):
 |---|---|
 | `{type:"chat_send", chatId, sessionId, model, text, windowId}` | `{ok:true, tabId}` or `{ok:false, error}` |
 | `{type:"chat_stop", chatId}` / `{type:"chat_close", chatId}` | `true`. `chat_close` also forgets the sites allowed for that chat and takes back the tabs it was given only because they were active when the user sent a message |
-| `{type:"get_status"}` | `{bridgeConnected, bridgeError, mcpTabs:[tabId], stoppedTabs:[tabId]}` |
+| `{type:"get_status"}` | `{bridgeConnected, bridgeError, addonVersion, bridgeVersion, versionProblem, mcpTabs:[tabId], stoppedTabs:[tabId]}`. `versionProblem` is null or `{level:"error"\|"warn", text}` (see §1, Versions) |
 | `{type:"share_tab", tabId, share}` | status object (shares/unshares a tab with terminal Claude Code) |
 | `{type:"resume_tab", tabId}` | `true` (clears an on-page Stop) |
-| `{type:"reconnect_bridge"}` | `true` |
+| `{type:"reconnect_bridge", restart?}` | `true`. Starts the native host if it isn't connected; with `restart:true` (the banner's Reconnect, after the user updated the bridge) it also replaces a connected one, which ends the host's running sidebar chats |
 
 Background → sidebars (broadcast with `browser.runtime.sendMessage`; every open sidebar receives it, so filter by `chatId` / `windowId`):
 
 * `{type:"status", status}` — bridge/tab status changed (same shape as `get_status`)
-* `{type:"tab_stopped", tabId}` — the user pressed Stop on the page indicator; a sidebar whose chat is running should send `chat_stop`
+* `{type:"tab_stopped", tabId}` — the user pressed Stop (on the page indicator, in the tab's context menu, or with the "Stop Claude in the current tab" shortcut); a sidebar whose chat is running should send `chat_stop`
 * `{type:"chat_event", chatId, event}`, `{type:"chat_exit", chatId, code, signal, stderr}`, `{type:"chat_error", chatId, error}` — relayed from the host
 * `{type:"permission_request", host, windowId, chatId}` — **a request**: the sidebar of window `windowId` (and, when `chatId` is not null, only the sidebar whose chat it is) must return (from its `onMessage` listener) a Promise resolving to `"once"` (the "Allow for this chat" button: the site is allowed for that chat until it is closed), `"always"` or `"deny"` after asking the user; sidebars of other windows must return `undefined` (not handle it). Sidebars ignore messages sent from tabs (`sender.tab`): only extension pages talk to them.
+
+`browser.storage.session` (cleared when the browser closes): `mcpTabs` and `stoppedTabs` (background: Claude Code's
+tabs and the tabs where the user pressed Stop, so an add-on restart keeps both), and the sidebar's displayed
+conversation per window.
 
 `browser.storage.local` keys used by the sidebar and background: `model` (`""` = Claude Code default, or an alias), `askPerSite` (bool, default true), `allowedSites` (array of hostnames), `groupTabs` (bool, default true: keep Claude's tabs in "Claude Code" / "Claude" tab groups), `ownGroups` (background only: `{mcp: [groupId], sidebar: [groupId]}`, the tab groups ffclaude created).

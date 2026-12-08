@@ -319,6 +319,7 @@
     const lines = [];
     let chars = 0;
     let truncated = false;
+    let tooManyNodes = false;
     let visited = 0;
 
     const push = (line) => {
@@ -329,7 +330,8 @@
     };
 
     function walk(el, level) {
-      if (truncated || visited++ > MAX_NODES) { truncated = true; return; }
+      if (truncated) return;
+      if (visited++ > MAX_NODES) { truncated = true; tooManyNodes = true; return; }
       if (SKIP_TAGS.has(el.tagName)) return;
       if (el.getAttribute?.('aria-hidden') === 'true') return;
       if (!isVisible(el)) return;
@@ -364,6 +366,9 @@
           push(`${'  '.repeat(childLevel)}- text ${JSON.stringify(t)}`);
         }
       }
+      // Below the requested depth nothing more is printed (only interactive mode lists elements at any depth), so
+      // don't visit it: on a large page that is most of the work.
+      if (!interactiveOnly && childLevel >= depth) return;
       for (const child of flatChildren(el)) walk(child, childLevel);
     }
 
@@ -377,7 +382,8 @@
     if (root) walk(root, 0);
     if (!lines.length) lines.push(interactiveOnly ? '(no interactive elements found)' : '(page has no visible content)');
     let text = header.join('\n') + lines.join('\n');
-    if (truncated) text += `\n… (output truncated at ${maxChars} characters; use ref_id to read part of the page, a smaller depth, or filter "interactive")`;
+    if (tooManyNodes) text += `\n… (stopped after ${MAX_NODES} elements; use ref_id to read part of the page, a smaller depth, or filter "interactive")`;
+    else if (truncated) text += `\n… (output truncated at ${maxChars} characters; use ref_id to read part of the page, a smaller depth, or filter "interactive")`;
     return { text };
   }
 
@@ -513,11 +519,15 @@
     setOverlayShown(true);
   }
 
+  // Shown while Claude acts on or reads the page, and for a few seconds after, so the user can see it and press Stop.
+  // A page can hide or imitate this, so it is a convenience: the tab's right-click menu, the "Stop Claude" shortcut
+  // and the sidebar are the controls a page can't touch.
+  const ACTIVITY_LINGER_MS = 5000;
   function showActivity(text) {
     if (window !== window.top) return;
     renderOverlay(text ? `Claude: ${text}` : 'Claude is working…');
     clearTimeout(hideTimer);
-    if (!stopped) hideTimer = setTimeout(() => { if (ov && !stopped) setOverlayShown(false); }, 3000);
+    if (!stopped) hideTimer = setTimeout(() => { if (ov && !stopped) setOverlayShown(false); }, ACTIVITY_LINGER_MS);
   }
 
   // Screenshots must not show the indicator: hide it around each capture.
@@ -1451,7 +1461,10 @@
     },
   };
 
-  const ACTIVITY_OPS = new Set(['mouse', 'drag', 'scroll', 'scrollTo', 'key', 'type', 'formInput', 'fileUpload']);
+  // Ops that change the page: refused once the user has pressed Stop here (the background checks too, but a call may
+  // have passed its check just before the Stop).
+  const ACTIVITY_OPS = new Set(['mouse', 'drag', 'scroll', 'scrollTo', 'key', 'type', 'formInput', 'fileUpload', 'js']);
+  const READ_OPS = new Set(['readPage', 'find', 'pageText', 'console']);
 
   browser.runtime.onMessage.addListener((msg) => {
     if (!msg || !OPS[msg.op]) return undefined;
@@ -1460,8 +1473,12 @@
     if (typeof msg.expectHost === 'string' && msg.expectHost !== location.host) {
       return Promise.resolve({ error: 'The page navigated to another site after it was checked, so this action was not done. Call the tool again.' });
     }
-    if (ACTIVITY_OPS.has(msg.op)) {
-      try { showActivity(msg.summary); } catch { /* the page broke the indicator; still do the action */ }
+    if (stopped && ACTIVITY_OPS.has(msg.op)) {
+      return Promise.resolve({ error: 'The user pressed Stop in this tab. Do not continue acting in it unless the user asks you to. Tell the user what you were doing and what is left.' });
+    }
+    if (ACTIVITY_OPS.has(msg.op) || READ_OPS.has(msg.op)) {
+      const text = msg.summary || (READ_OPS.has(msg.op) ? 'reading the page' : '');
+      try { showActivity(text); } catch { /* the page broke the indicator; still do the action */ }
     }
     return (async () => {
       try {

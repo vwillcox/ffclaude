@@ -13,6 +13,11 @@
  */
 
 const NATIVE_HOST = 'ffclaude_bridge';
+// The add-on updates itself; the bridge is a git checkout the user updates by hand, so the two can drift apart.
+// BRIDGE_PROTOCOL is the version of the messages between them (docs/PROTOCOL.md section 1): raise it, here and in
+// ffclaude_bridge.py, only for a change the other side can't handle. Bridges before 0.0.4 don't send it; they speak 1.
+const BRIDGE_PROTOCOL = 1;
+const ADDON_VERSION = browser.runtime.getManifest().version;
 // Screenshots are sized to fit the standard vision tier (long edge <= 1568 px, <= 1568 visual tokens) so
 // no model resizes them server-side and the coordinates Claude returns map exactly onto the page.
 const MAX_EDGE = 1568;
@@ -25,14 +30,24 @@ const toolsReady = fetch(browser.runtime.getURL('tools.json'))
   .then((r) => r.json())
   .then((tools) => { toolsByName = new Map(tools.map((t) => [t.name, t])); });
 
+// Claude's tab sets. Every change schedules syncTracking(), which keeps the listeners that only matter for Claude's tabs
+// (network capture, navigation, early console capture) registered for exactly those tabs, and for nothing else.
+class TrackedSet extends Set {
+  add(v) { const had = this.has(v); super.add(v); if (!had) scheduleTrackingSync(); return this; }
+  delete(v) { const had = super.delete(v); if (had) scheduleTrackingSync(); return had; }
+  clear() { if (this.size) { super.clear(); scheduleTrackingSync(); } }
+}
+
 const state = {
   port: null,
   bridgeConnected: false,
   bridgeError: null,
+  bridgeVersion: null,        // from hello_ack
+  bridgeProtocol: null,
   reconnectDelay: RECONNECT_MIN_MS,
   reconnectTimer: null,
-  mcpTabs: new Set(),
-  sidebarTabs: new Set(),
+  mcpTabs: new TrackedSet(),
+  sidebarTabs: new TrackedSet(),
   lastTab: { mcp: null, sidebar: null },
   stoppedTabs: new Set(),
   groups: { mcp: new Map(), sidebar: new Map() }, // windowId -> id of the tab group this extension made there
@@ -49,6 +64,7 @@ const state = {
   chatShared: new Map(),          // chatId -> Set of tabs shared because they were active when the user sent a message
   approvedHost: new Map(),        // tabId -> the site the current tool call checked; content ops refuse any other site
   pendingPermission: new Map(),   // "windowId|chatId|host" -> Promise<boolean>, so parallel calls ask only once
+  trackingSync: Promise.resolve(), // the latest syncTracking() run (see "network capture")
 };
 
 class ToolError extends Error {}
@@ -129,17 +145,21 @@ function fitSize(width, height) {
 
 function tabSet(origin) { return origin === 'mcp' ? state.mcpTabs : state.sidebarTabs; }
 
+// Kept for the browser session, so an add-on restart (an update, say) neither forgets Claude's tabs nor lifts a Stop.
 async function persistTabs() {
   try {
-    await browser.storage.session.set({ mcpTabs: [...state.mcpTabs] });
+    await browser.storage.session.set({ mcpTabs: [...state.mcpTabs], stoppedTabs: [...state.stoppedTabs] });
   } catch { /* storage.session unavailable: tabs are simply forgotten on restart */ }
 }
 
 async function restoreTabs() {
   try {
-    const saved = await browser.storage.session.get(['mcpTabs']);
+    const saved = await browser.storage.session.get(['mcpTabs', 'stoppedTabs']);
     for (const id of saved.mcpTabs || []) {
       try { await browser.tabs.get(id); state.mcpTabs.add(id); } catch { /* gone */ }
+    }
+    for (const id of saved.stoppedTabs || []) {
+      try { await browser.tabs.get(id); state.stoppedTabs.add(id); } catch { /* gone */ }
     }
   } catch { /* ignore */ }
   await restoreGroups();
@@ -305,6 +325,7 @@ async function createTab(ctx, url) {
   state.lastTab[ctx.origin] = tab.id;
   persistTabs();
   updateBadge();
+  await state.trackingSync; // network and console capture must be listening before the page starts loading
   await addToGroup(tab, ctx.origin);
   beginWork(ctx, tab.id);
   if (url) {
@@ -818,7 +839,7 @@ function redactUrl(raw) {
 
 const tracked = (tabId) => tabId >= 0 && (state.mcpTabs.has(tabId) || state.sidebarTabs.has(tabId));
 
-browser.webRequest.onBeforeRequest.addListener((d) => {
+function onRequestStart(d) {
   if (!tracked(d.tabId)) return;
   const rec = { id: d.requestId, method: d.method, url: redactUrl(d.url), type: d.type, start: d.timeStamp };
   let list = state.network.get(d.tabId);
@@ -826,26 +847,81 @@ browser.webRequest.onBeforeRequest.addListener((d) => {
   list.push(rec);
   if (list.length > NETWORK_CAP) state.networkById.delete(list.shift().id);
   state.networkById.set(d.requestId, rec);
-}, { urls: ['<all_urls>'] });
+}
 
-browser.webRequest.onCompleted.addListener((d) => {
+function onRequestDone(d) {
   const rec = state.networkById.get(d.requestId);
   if (!rec) return;
   rec.status = d.statusCode;
   rec.ms = Math.round(d.timeStamp - rec.start);
   rec.fromCache = d.fromCache;
   state.networkById.delete(d.requestId);
-}, { urls: ['<all_urls>'] });
+}
 
-browser.webRequest.onErrorOccurred.addListener((d) => {
+function onRequestError(d) {
   const rec = state.networkById.get(d.requestId);
   if (!rec) return;
   rec.error = d.error;
   rec.ms = Math.round(d.timeStamp - rec.start);
   state.networkById.delete(d.requestId);
-}, { urls: ['<all_urls>'] });
+}
 
-browser.webNavigation.onCommitted.addListener((d) => {
+/*
+ * Listeners for Claude's tabs only, so browsing without Claude costs nothing: per-tab webRequest listeners (Firefox
+ * only reports that tab's requests to them), and while Claude has any tab, the navigation listener and early.js
+ * (console capture from the first line of each page). syncTracking() runs after every change to Claude's tab sets,
+ * one run at a time; await state.trackingSync before loading a page in a tab that just became Claude's.
+ */
+const netListeners = new Map(); // tabId -> { start, done, error }
+let earlyScript = null;          // early.js, registered while Claude has any tab
+let trackingQueued = false;
+
+function scheduleTrackingSync() {
+  if (trackingQueued) return;
+  trackingQueued = true;
+  state.trackingSync = (state.trackingSync || Promise.resolve())
+    .then(() => { trackingQueued = false; return syncTracking(); })
+    .catch((e) => console.error('[ffclaude] could not update listeners', e));
+}
+
+function watchTabRequests(tabId) {
+  const filter = { urls: ['<all_urls>'], tabId };
+  // A listener function can only be registered once, so each tab gets its own.
+  const l = { start: (d) => onRequestStart(d), done: (d) => onRequestDone(d), error: (d) => onRequestError(d) };
+  browser.webRequest.onBeforeRequest.addListener(l.start, filter);
+  browser.webRequest.onCompleted.addListener(l.done, filter);
+  browser.webRequest.onErrorOccurred.addListener(l.error, filter);
+  return l;
+}
+
+function unwatchTabRequests(l) {
+  browser.webRequest.onBeforeRequest.removeListener(l.start);
+  browser.webRequest.onCompleted.removeListener(l.done);
+  browser.webRequest.onErrorOccurred.removeListener(l.error);
+}
+
+async function syncTracking() {
+  const want = new Set([...state.mcpTabs, ...state.sidebarTabs]);
+  for (const [tabId, l] of netListeners) {
+    if (!want.has(tabId)) { unwatchTabRequests(l); netListeners.delete(tabId); }
+  }
+  for (const tabId of want) if (!netListeners.has(tabId)) netListeners.set(tabId, watchTabRequests(tabId));
+  const any = want.size > 0;
+  const nav = browser.webNavigation.onCommitted;
+  if (any && !nav.hasListener(onCommitted)) nav.addListener(onCommitted);
+  if (!any && nav.hasListener(onCommitted)) nav.removeListener(onCommitted);
+  if (any && !earlyScript) {
+    earlyScript = await browser.contentScripts.register({
+      matches: ['<all_urls>'], js: [{ file: '/early.js' }], runAt: 'document_start',
+    });
+  } else if (!any && earlyScript) {
+    const script = earlyScript;
+    earlyScript = null;
+    await script.unregister();
+  }
+}
+
+function onCommitted(d) {
   if (d.frameId !== 0 || !tracked(d.tabId)) return;
   const host = hostOf(d.url);
   if (state.lastHost.get(d.tabId) !== host) {
@@ -858,7 +934,7 @@ browser.webNavigation.onCommitted.addListener((d) => {
   state.frames.delete(d.tabId);
   // Inject early so console capture starts with the new page.
   browser.tabs.executeScript(d.tabId, { file: '/content.js', runAt: 'document_start', frameId: 0 }).catch(() => {});
-});
+}
 
 /* ------------------------------------------------------------------ key handling that needs the browser */
 
@@ -910,6 +986,14 @@ const HANDLERS = {
   async tabs_close(a, ctx) {
     const set = tabSet(ctx.origin);
     if (!set.has(a.tabId)) throw new ToolError(`Tab ${a.tabId} is not one of your tabs.`);
+    if (state.stoppedTabs.has(a.tabId)) {
+      throw new ToolError('The user pressed Stop in this tab, so it was left open. Do not continue acting in it unless the user asks you to.');
+    }
+    if (ctx.origin === 'sidebar') {
+      let t = null;
+      try { t = await browser.tabs.get(a.tabId); } catch { /* already closed */ }
+      if (t && t.windowId !== sidebarWindowFor(ctx)) throw new ToolError(`Tab ${a.tabId} is in another window.`);
+    }
     set.delete(a.tabId);
     state.frames.delete(a.tabId);
     state.network.delete(a.tabId);
@@ -1111,7 +1195,11 @@ async function runTool(name, args, ctx) {
   if (problems.length) return errorResult(`Invalid input for ${name}: ${problems.join('; ')}`);
   ctx.work = new Map(); // tabId -> groupId of the tabs this call touched, for the "working" group label
   try {
-    return await HANDLERS[name](input, ctx);
+    const result = await HANDLERS[name](input, ctx);
+    // Terminal sessions don't see the sidebar's banner: have Claude pass the update advice on.
+    const problem = name === 'tabs_context' && ctx.origin === 'mcp' ? versionProblem() : null;
+    if (problem) result.content.push({ type: 'text', text: `Tell the user: ${problem.text}` });
+    return result;
   } catch (e) {
     if (!(e instanceof ToolError)) console.error(`[ffclaude] ${name} failed`, e);
     return errorResult(errText(e));
@@ -1121,6 +1209,37 @@ async function runTool(name, args, ctx) {
 }
 
 /* ------------------------------------------------------------------ native bridge (Claude Code) */
+
+function compareVersions(a, b) {
+  const pa = String(a).split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b).split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d) return Math.sign(d);
+  }
+  return 0;
+}
+
+// Null when the add-on and the bridge match. Otherwise what to tell the user: level 'error' when they can't work
+// together (tool calls and chat messages are refused), 'warn' when they still can.
+function versionProblem() {
+  if (!state.bridgeConnected) return null;
+  const bridge = state.bridgeVersion || 'unknown';
+  const updateBridge = 'Update the bridge: in your ffclaude folder run "git pull", then "python3 install.py" ("py install.py" on Windows), then press Reconnect in the sidebar or restart the browser.';
+  const updateAddon = 'Update the add-on: about:addons → gear icon → Check for Updates, or install the .xpi from the latest GitHub release.';
+  if (state.bridgeProtocol !== BRIDGE_PROTOCOL) {
+    return {
+      level: 'error',
+      text: `The ffclaude add-on (version ${ADDON_VERSION}) and the bridge on this computer (version ${bridge}) can't work together. ${state.bridgeProtocol < BRIDGE_PROTOCOL ? updateBridge : updateAddon}`,
+    };
+  }
+  const order = state.bridgeVersion ? compareVersions(state.bridgeVersion, ADDON_VERSION) : 0;
+  if (order === 0) return null;
+  return {
+    level: 'warn',
+    text: `The ffclaude bridge on this computer is version ${bridge}, but the add-on is version ${ADDON_VERSION}. ${order < 0 ? updateBridge : updateAddon}`,
+  };
+}
 
 function scheduleReconnect() {
   clearTimeout(state.reconnectTimer);
@@ -1150,7 +1269,7 @@ function connectBridge() {
     broadcastStatus();
     scheduleReconnect();
   });
-  port.postMessage({ type: 'hello', version: browser.runtime.getManifest().version });
+  port.postMessage({ type: 'hello', version: ADDON_VERSION, protocol: BRIDGE_PROTOCOL });
 }
 
 async function onBridgeMessage(msg) {
@@ -1159,6 +1278,9 @@ async function onBridgeMessage(msg) {
     case 'hello_ack':
       state.bridgeConnected = true;
       state.bridgeError = null;
+      state.bridgeVersion = typeof msg.version === 'string' ? msg.version.slice(0, 40) : null;
+      state.bridgeProtocol = Number.isInteger(msg.protocol) ? msg.protocol : 1;
+      if (versionProblem()) console.warn(`[ffclaude] ${versionProblem().text}`);
       state.reconnectDelay = RECONNECT_MIN_MS;
       broadcastStatus();
       break;
@@ -1177,7 +1299,10 @@ async function onBridgeMessage(msg) {
       const chatId = origin === 'sidebar' && typeof msg.chatId === 'string' ? msg.chatId : null;
       let result;
       try {
-        result = await runTool(msg.tool, msg.args, { origin, chatId, files: msg.files });
+        const problem = versionProblem();
+        result = problem && problem.level === 'error'
+          ? errorResult(problem.text)
+          : await runTool(msg.tool, msg.args, { origin, chatId, files: msg.files });
       } finally {
         // Drop uploaded file data even when the call failed before file_upload used it.
         for (const f of Array.isArray(msg.files) ? msg.files : []) state.blobs.delete(f && f.blobId);
@@ -1204,6 +1329,8 @@ async function chatSend(msg) {
   if (!state.port || !state.bridgeConnected) {
     throw new Error('The ffclaude bridge is not connected. Run install.py from the ffclaude folder, then click Retry.');
   }
+  const problem = versionProblem();
+  if (problem && problem.level === 'error') throw new Error(problem.text);
   const [active] = await browser.tabs.query({ active: true, windowId: msg.windowId });
   state.sidebarWindowId = msg.windowId;
   state.chatWindows.set(msg.chatId, msg.windowId);
@@ -1216,7 +1343,7 @@ async function chatSend(msg) {
       if (!state.chatShared.has(msg.chatId)) state.chatShared.set(msg.chatId, new Set());
       state.chatShared.get(msg.chatId).add(active.id);
     }
-    state.stoppedTabs.delete(active.id);
+    if (state.stoppedTabs.delete(active.id)) persistTabs();
     browser.tabs.sendMessage(active.id, { op: 'stopped', stopped: false }, { frameId: 0 }).catch(() => {});
     refreshTabGroup(active.id);
     // The title is written by the website: quote it so it can't close this block or pass for the user's words.
@@ -1240,6 +1367,9 @@ function status() {
   return {
     bridgeConnected: state.bridgeConnected,
     bridgeError: state.bridgeError,
+    addonVersion: ADDON_VERSION,
+    bridgeVersion: state.bridgeVersion,
+    versionProblem: versionProblem(),
     mcpTabs: [...state.mcpTabs],
     stoppedTabs: [...state.stoppedTabs],
   };
@@ -1272,6 +1402,7 @@ async function setShared(tabId, share) {
 
 async function stopTab(tabId) {
   state.stoppedTabs.add(tabId);
+  persistTabs();
   browser.tabs.sendMessage(tabId, { op: 'stopped', stopped: true }, { frameId: 0 }).catch(() => {});
   browser.runtime.sendMessage({ type: 'tab_stopped', tabId }).catch(() => {});
   // Forget recent activity, so the label goes straight back to idle when the user lets Claude continue.
@@ -1287,6 +1418,7 @@ async function stopTab(tabId) {
 
 async function resumeTab(tabId) {
   state.stoppedTabs.delete(tabId);
+  persistTabs();
   browser.tabs.sendMessage(tabId, { op: 'stopped', stopped: false }, { frameId: 0 }).catch(() => {});
   refreshTabGroup(tabId);
   broadcastStatus();
@@ -1294,21 +1426,33 @@ async function resumeTab(tabId) {
 
 browser.browserAction.onClicked.addListener(() => { browser.sidebarAction.toggle(); });
 
+// Stop controls in the browser's own UI, which a web page can't hide or imitate (unlike the on-page button).
+browser.menus.create({ id: 'ffclaude-stop', title: 'Stop Claude in this tab', contexts: ['tab', 'browser_action'], visible: false });
 browser.menus.create({ id: 'ffclaude-share', title: 'Let Claude Code control this tab', contexts: ['tab', 'browser_action'] });
 browser.menus.create({ id: 'ffclaude-resume', title: 'Let Claude continue in this tab', contexts: ['tab', 'browser_action'], visible: false });
 
 browser.menus.onShown.addListener(async (info, tab) => {
   if (!tab) return;
   const shared = state.mcpTabs.has(tab.id);
+  const stopped = state.stoppedTabs.has(tab.id);
+  await browser.menus.update('ffclaude-stop', { visible: tracked(tab.id) && !stopped });
   await browser.menus.update('ffclaude-share', { title: shared ? 'Stop letting Claude Code control this tab' : 'Let Claude Code control this tab' });
-  await browser.menus.update('ffclaude-resume', { visible: state.stoppedTabs.has(tab.id) });
+  await browser.menus.update('ffclaude-resume', { visible: stopped });
   browser.menus.refresh();
 });
 
 browser.menus.onClicked.addListener((info, tab) => {
   if (!tab) return;
+  if (info.menuItemId === 'ffclaude-stop') stopTab(tab.id);
   if (info.menuItemId === 'ffclaude-share') setShared(tab.id, !state.mcpTabs.has(tab.id));
   if (info.menuItemId === 'ffclaude-resume') resumeTab(tab.id);
+});
+
+// The "Stop Claude in the current tab" shortcut (set one in about:addons → gear icon → Manage Extension Shortcuts).
+browser.commands.onCommand.addListener(async (command) => {
+  if (command !== 'stop-claude') return;
+  const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+  if (tab && tracked(tab.id) && !state.stoppedTabs.has(tab.id)) stopTab(tab.id);
 });
 
 browser.tabs.onRemoved.addListener((tabId) => {
@@ -1317,13 +1461,14 @@ browser.tabs.onRemoved.addListener((tabId) => {
   if (grouped && grouped.groupId != null) refreshGroupLabel(grouped.groupId);
   const had = state.mcpTabs.delete(tabId);
   state.sidebarTabs.delete(tabId);
-  state.stoppedTabs.delete(tabId);
+  const wasStopped = state.stoppedTabs.delete(tabId);
   state.frames.delete(tabId);
   state.network.delete(tabId);
   state.lastHost.delete(tabId);
   state.approvedHost.delete(tabId);
   for (const tabs of state.chatShared.values()) tabs.delete(tabId);
-  if (had) { persistTabs(); broadcastStatus(); }
+  if (had || wasStopped) persistTabs();
+  if (had) broadcastStatus();
 });
 
 // A sidebar chat ended (the user started a new one): forget the sites allowed for it, and take back the tabs it was
@@ -1376,10 +1521,14 @@ browser.runtime.onMessage.addListener((msg, sender) => {
     case 'reconnect_bridge':
       if (!fromExtensionPage) return undefined;
       state.reconnectDelay = RECONNECT_MIN_MS;
-      if (state.port && !state.bridgeConnected) {
-        // A host that started but never answered hello: drop it and start a fresh one.
+      // A host that started but never answered hello, or (restart) one running an old copy of the bridge after the
+      // user updated it: drop it and start a fresh one. That ends the bridge's running sidebar chats.
+      if (state.port && (!state.bridgeConnected || msg.restart)) {
         try { state.port.disconnect(); } catch { /* already gone */ }
         state.port = null;
+        state.bridgeConnected = false;
+        state.bridgeVersion = null;
+        state.bridgeProtocol = null;
       }
       connectBridge();
       return Promise.resolve(true);

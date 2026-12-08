@@ -41,7 +41,8 @@ if os.name == "nt":  # fake claude, signals and Unix sockets; tests/test_portabl
 
 NOT_CONNECTED = (
     "Can't reach Zen/Firefox: the ffclaude extension isn't connected. Make sure the browser is "
-    "running with the ffclaude extension installed (and that install.py has been run)."
+    "running with the ffclaude extension installed (and that install.py has been run). If ffclaude was "
+    "just updated, restart the browser."
 )
 
 # 1x1 transparent PNG
@@ -411,6 +412,7 @@ class HostTests(BridgeTestCase):
         expected = os.path.join(self.sb.socket_dir, "%d.sock" % ext.proc.pid)
         self.assertEqual(ack["type"], "hello_ack")
         self.assertEqual(ack["version"], VERSION)
+        self.assertEqual(ack["protocol"], 1)  # bridges before 0.0.4 sent none: the add-on reads that as 1
         self.assertEqual(ack["socket"], expected)
         self.assertEqual(stat.S_IMODE(os.stat(self.sb.socket_dir).st_mode), 0o700)
         self.assertTrue(stat.S_ISSOCK(os.lstat(expected).st_mode))
@@ -450,6 +452,8 @@ class HostTests(BridgeTestCase):
         slow_reply = json.loads(slow.readline())
         self.assertEqual(fast_reply["id"], "1")
         self.assertEqual(slow_reply["id"], "1")
+        # Every reply says which bridge answered, so an MCP server from an updated checkout can tell.
+        self.assertEqual((fast_reply["version"], slow_reply["version"]), (VERSION, VERSION))
         fast_body = json.loads(text_of(fast_reply["result"]))
         slow_body = json.loads(text_of(slow_reply["result"]))
         self.assertEqual(fast_body["tool"], "tabs_context")
@@ -749,6 +753,65 @@ class McpConnectionTests(BridgeTestCase):
         result = client.call("tabs_context", {})
         self.assertFalse(result.get("isError"), text_of(result))
         self.assertEqual(len(second.tool_calls), 1)
+
+
+class VersionTests(BridgeTestCase):
+    """The add-on updates itself; the bridge is a git checkout. A bridge already running in the browser keeps its
+    version when the checkout is updated, so the MCP server compares and passes advice on to the user."""
+
+    def fake_host(self, version):
+        """A socket answering every request as a host of `version` would (None: a host before 0.0.4, which
+        didn't say)."""
+        path = os.path.join(self.sb.root, "fake-%s.sock" % (version or "old"))
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(path)
+        srv.listen(1)
+        self.addCleanup(srv.close)
+
+        def serve():
+            try:
+                conn, _ = srv.accept()
+            except OSError:
+                return
+            with conn, conn.makefile("rwb") as f:
+                for line in f:
+                    req = json.loads(line)
+                    reply = {"id": req["id"], "result": {"content": [{"type": "text", "text": "ok"}]}}
+                    if version:
+                        reply["version"] = version
+                    f.write(json.dumps(reply).encode() + b"\n")
+                    f.flush()
+
+        threading.Thread(target=serve, daemon=True).start()
+        return path
+
+    def texts(self, result):
+        return [c["text"] for c in result["content"]]
+
+    def test_an_older_bridge_in_the_browser_gets_one_note(self):
+        client = self.start_mcp(sock=self.fake_host(None))
+        first = self.texts(client.call("tabs_context", {}))
+        self.assertEqual(first[0], "ok")
+        self.assertEqual(len(first), 2, first)
+        self.assertIn("older than 0.0.4", first[1])
+        self.assertIn("restart the browser", first[1])
+        self.assertEqual(self.texts(client.call("tabs_context", {})), ["ok"])  # once per session
+
+    def test_a_newer_bridge_asks_for_a_new_claude_code_session(self):
+        client = self.start_mcp(sock=self.fake_host("99.0.0"))
+        texts = self.texts(client.call("tabs_context", {}))
+        self.assertEqual(len(texts), 2, texts)
+        self.assertIn("Restart this Claude Code session", texts[1])
+
+    def test_matching_versions_add_nothing(self):
+        client = self.start_mcp(sock=self.fake_host(VERSION))
+        self.assertEqual(self.texts(client.call("tabs_context", {})), ["ok"])
+
+    def test_version_order(self):
+        key = load_bridge().version_key
+        self.assertLess(key("0.0.9"), key("0.0.10"))
+        self.assertLess(key("0.0.3"), key("0.1"))
+        self.assertEqual(key("1.2.x"), (1, 2, 0))
 
 
 # --------------------------------------------------------------------------- sidebar chats

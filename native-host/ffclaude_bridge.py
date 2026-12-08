@@ -37,6 +37,10 @@ import threading
 import time
 
 VERSION = "0.0.3"
+# Version of the messages between the add-on and this host (docs/PROTOCOL.md section 1). Raise it, here and in
+# background.js, only for a change the other side can't handle; the add-on then refuses to work with the old side
+# and tells the user which one to update. The add-on updates itself, while this file is a git checkout.
+BRIDGE_PROTOCOL = 1
 WINDOWS = os.name == "nt"
 SCRIPT_PATH = os.path.realpath(os.path.abspath(__file__))
 SCRIPT_DIR = os.path.dirname(SCRIPT_PATH)
@@ -68,11 +72,14 @@ def _env_seconds(name, default):
         return default
 
 
-IDLE_TIMEOUT = _env_seconds("FFCLAUDE_IDLE_TIMEOUT", 30 * 60.0)
+# A sidebar chat's claude process ends after this long without activity (it is a few hundred MB of memory); the next
+# message resumes the conversation in a new one, which takes a few seconds.
+IDLE_TIMEOUT = _env_seconds("FFCLAUDE_IDLE_TIMEOUT", 10 * 60.0)
 
 NOT_CONNECTED = (
     "Can't reach Zen/Firefox: the ffclaude extension isn't connected. Make sure the browser is "
-    "running with the ffclaude extension installed (and that install.py has been run)."
+    "running with the ffclaude extension installed (and that install.py has been run). If ffclaude was "
+    "just updated, restart the browser."
 )
 
 SIDEBAR_SYSTEM_PROMPT = """\
@@ -297,15 +304,27 @@ def _spawn_task(coro, what):
     return task
 
 
-async def _wait_returncode(proc, timeout=None):
+async def _wait_returncode(proc, timeout=None, max_interval=0.05):
     """Waits until the child has exited (returncode set). Unlike Process.wait() this does not
-    also wait for every pipe to close, which a lingering grandchild could hold open."""
+    also wait for every pipe to close, which a lingering grandchild could hold open. It polls,
+    starting at 50 ms and slowing down to max_interval: pass a larger one for a long wait."""
     deadline = None if timeout is None else time.monotonic() + timeout
+    interval = 0.05
     while proc.returncode is None:
         if deadline is not None and time.monotonic() >= deadline:
             raise asyncio.TimeoutError()
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(interval)
+        interval = min(max_interval, interval * 1.5)
     return proc.returncode
+
+
+def version_key(v):
+    """'0.0.10' -> (0, 0, 10), for comparing versions; anything unreadable counts as 0."""
+    parts = []
+    for p in str(v).split("."):
+        m = re.match(r"\d+", p)
+        parts.append(int(m.group()) if m else 0)
+    return tuple(parts)
 
 
 def _signal_name(returncode):
@@ -496,6 +515,7 @@ class SocketClient:
     def reply(self, obj):
         if self.closed or self.writer.is_closing():
             return
+        obj.setdefault("version", VERSION)  # so an MCP server started from an updated checkout can tell
         try:
             self.writer.write(encode_json_line(obj))
         except (OSError, RuntimeError) as e:
@@ -578,8 +598,14 @@ class Host:
     def dispatch(self, msg):
         kind = msg.get("type")
         if kind == "hello":
-            log.info("extension connected (version %s)", msg.get("version"))
-            self.send({"type": "hello_ack", "version": VERSION, "socket": self.sock_path})
+            addon, protocol = msg.get("version"), msg.get("protocol", 1)
+            log.info("extension connected (version %s, protocol %s)", addon, protocol)
+            if protocol != BRIDGE_PROTOCOL or addon != VERSION:
+                # The add-on tells the user what to update; this is for bridge.log and --diagnose.
+                log.warning("version mismatch: add-on %s (protocol %s), bridge %s (protocol %s)",
+                            addon, protocol, VERSION, BRIDGE_PROTOCOL)
+            self.send({"type": "hello_ack", "version": VERSION, "protocol": BRIDGE_PROTOCOL,
+                       "socket": self.sock_path})
         elif kind == "ping":
             self.send({"type": "pong"})
         elif kind == "pong":
@@ -866,9 +892,14 @@ class Host:
         proc = cp.proc
         out_task = asyncio.ensure_future(self.pump_stdout(chat, cp))
         err_task = asyncio.ensure_future(self.pump_stderr(cp))
-        exit_task = asyncio.ensure_future(_wait_returncode(proc))
+        # For the life of the chat, a slow check only catches claude dying while a grandchild keeps its output
+        # open; normally its output ends first, and then the exit is awaited quickly.
+        exit_task = asyncio.ensure_future(_wait_returncode(proc, max_interval=1.0))
         try:
             await asyncio.wait([out_task, exit_task], return_when=asyncio.FIRST_COMPLETED)
+            if not exit_task.done():
+                exit_task.cancel()
+                exit_task = asyncio.ensure_future(_wait_returncode(proc))
             await exit_task
             _, lingering = await asyncio.wait([out_task, err_task], timeout=2.0)
             if lingering:  # a grandchild still holds the pipes open
@@ -1535,9 +1566,27 @@ class McpServer:
         self.chat_id = os.environ.get("FFCLAUDE_CHAT") if self.scope == "sidebar" else None
         self.bridge = None
         self.defs = None
+        self.version_noted = False
 
     def send(self, obj):
         self.out.write(encode_json_line(obj))
+
+    def version_note(self, reply):
+        """Once per session: advice when the bridge running in the browser isn't the version of this file, i.e.
+        ffclaude was updated while the browser or this Claude Code session was running. Bridges before 0.0.4
+        don't say their version."""
+        host = reply.get("version")
+        if self.version_noted or host == VERSION:
+            return None
+        self.version_noted = True
+        if not isinstance(host, str) or version_key(host) < version_key(VERSION):
+            return ("Tell the user: the ffclaude bridge running in the browser is version %s, but this Claude Code "
+                    "session's ffclaude MCP server is version %s. ffclaude was probably updated while the browser "
+                    "was running: restart the browser (or press Reconnect in the Claude sidebar) so both use the "
+                    "new version." % (host if isinstance(host, str) else "older than 0.0.4", VERSION))
+        return ("Tell the user: the ffclaude bridge running in the browser is version %s, but this Claude Code "
+                "session's ffclaude MCP server is the older version %s. Restart this Claude Code session (or run "
+                "/mcp and reconnect the browser server) so both use the new version." % (host, VERSION))
 
     def reply(self, mid, result):
         self.send({"jsonrpc": "2.0", "id": mid, "result": result})
@@ -1666,14 +1715,18 @@ class McpServer:
         except asyncio.TimeoutError:
             return tool_error("Timed out after %d s waiting for the browser to finish %s."
                               % (timeout, name))
+        note = self.version_note(reply)
         if reply.get("error"):
-            return tool_error(str(reply["error"]))
-        result = reply.get("result")
-        if not isinstance(result, dict) or not isinstance(result.get("content"), list):
-            return tool_error("The browser returned an invalid result.")
-        if (name == "computer" and args.get("action") in ("screenshot", "zoom")
-                and args.get("save_to_disk") and not result.get("isError")):
-            result = save_images(result)
+            result = tool_error(str(reply["error"]))
+        else:
+            result = reply.get("result")
+            if not isinstance(result, dict) or not isinstance(result.get("content"), list):
+                result = tool_error("The browser returned an invalid result.")
+            elif (name == "computer" and args.get("action") in ("screenshot", "zoom")
+                    and args.get("save_to_disk") and not result.get("isError")):
+                result = save_images(result)
+        if note:
+            result["content"].append({"type": "text", "text": note})
         return result
 
 

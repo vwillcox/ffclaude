@@ -132,10 +132,14 @@ and open it in your browser: click it in the browser's downloads list, drag it o
 The release add-on is **signed by Mozilla**. It installs in regular Firefox, Zen, Firefox Developer Edition,
 Nightly, ESR, LibreWolf, Floorp and Waterfox without any `about:config` change (each of these, on Linux, loaded the
 signed 0.0.2 with signature checks on), and it **updates itself** when a new release comes out. After an update,
-`git pull` and run the installer again so the bridge matches the add-on.
+`git pull` and run the installer again so the bridge matches the add-on. Until you do, the sidebar shows **ffclaude
+versions differ** with what to run, and Claude Code passes the same advice on; afterwards press **Reconnect** in the
+sidebar (or restart the browser).
 
 Firefox will warn that the add-on can **access your data for all websites** and **exchange messages with programs
 other than Firefox**. ffclaude needs both: the first to read and act on pages, the second to talk to Claude Code.
+Firefox also lists the data it shares: **website content** and **browsing activity**. See [What Claude sees, and
+where it goes](#what-claude-sees-and-where-it-goes).
 
 #### Installing your own build (unsigned)
 
@@ -211,10 +215,19 @@ under it.
 
 ## Stopping Claude
 
-While Claude works on a page, the page gets an orange glow and a **Claude: …** pill with a **Stop** button. Stop
-blocks every further action in that tab, for both the sidebar and Claude Code, until you click **Let Claude
-continue** (or send a new sidebar message from that tab). Only a real click counts: the page itself can't press
-these buttons.
+While Claude reads or acts on a page, the page gets an orange glow and a **Claude: …** pill with a **Stop** button.
+Stop blocks every further action in that tab, for both the sidebar and Claude Code (Claude can't close the tab
+either), until you click **Let Claude continue** (or send a new sidebar message from that tab). It lasts until then,
+even if the add-on updates meanwhile. Only a real click counts: the page itself can't press these buttons.
+
+A web page can cover or hide that pill, so there are also controls in the browser itself, which no page can touch:
+
+* right-click the tab, or the ffclaude toolbar button, and choose **Stop Claude in this tab**;
+* a keyboard shortcut: give **Stop Claude in the current tab** a key in `about:addons` → ⚙ (gear icon) → **Manage
+  Extension Shortcuts** (there's no default, to avoid clashing with your other shortcuts);
+* in the sidebar, **Stop** ends Claude's reply.
+
+A stopped tab's group label shows ⏸, and right-clicking the tab offers **Let Claude continue in this tab**.
 
 ## Security and privacy
 
@@ -245,6 +258,33 @@ Letting an AI drive your browser is powerful, so read this section carefully.
 * Screenshots Claude saves to disk and the bridge log stay in ffclaude's cache folder.
 
 Found a security problem? Please see [SECURITY.md](SECURITY.md).
+
+### What Claude sees, and where it goes
+
+ffclaude has no servers, no accounts and no telemetry. Everything it reads goes either to Claude, through your own
+Claude Code session, or nowhere.
+
+**Sent to Anthropic, as part of your Claude Code session** (under your Claude account's terms, like anything else
+Claude Code reads):
+
+* what Claude reads with the browser tools, and only from its own tabs or tabs you shared: page text and outlines,
+  screenshots, console messages, the URLs of network requests, and the results of JavaScript it runs;
+* from the sidebar, with each message you send: **the title and URL of the tab you're looking at**, so Claude knows
+  which page you mean.
+
+**Kept on your computer:**
+
+* **Sidebar conversations.** Claude Code saves them like any other session, as transcripts in `~/.claude/projects/`,
+  in a folder whose name ends in `sidebar-workdir`. That's what lets a chat continue after the sidebar closes. Delete
+  that folder to remove them. The conversation shown in the sidebar itself is forgotten when the browser closes.
+* **Settings** (model, sites you always allow) in the browser's storage for the add-on. Removing the add-on removes
+  them.
+* **Console messages and network requests** of Claude's tabs, in memory only, while they're Claude's. URL parameters
+  that look like secrets (`token`, `key`, `session`, …) are replaced by `REDACTED`. Nothing is recorded for your
+  other tabs: ffclaude only listens to the tabs Claude is using.
+* The bridge log (`bridge.log` in ffclaude's cache folder), which records what happened but never page content.
+
+Firefox checks this project's GitHub releases for add-on updates, as it does for any add-on with an update URL.
 
 ## Known issues and limitations
 
@@ -338,7 +378,7 @@ Enter, Tab, Backspace and the arrows, scrolling, and drag and drop all work on o
 | `FFCLAUDE_UPLOAD_ROOTS` | Extra folders `file_upload` may read from, separated by `:` (`;` on Windows). |
 | `FFCLAUDE_MCP_NAME` | MCP server name `install.py` registers (default `zen-browser`). |
 | `FFCLAUDE_DEBUG=1` | Verbose bridge log. |
-| `FFCLAUDE_IDLE_TIMEOUT` | Seconds before an idle sidebar session is stopped (default 1800). |
+| `FFCLAUDE_IDLE_TIMEOUT` | Seconds before an idle sidebar session is stopped (default 600). The next message resumes the conversation. |
 | `FFCLAUDE_TRANSPORT=tcp` | Use the localhost-TCP link everywhere (it's the default on Windows; mainly for testing). |
 
 The `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME` and `XDG_RUNTIME_DIR` variables are respected on Linux and macOS.
@@ -393,7 +433,7 @@ extension/            the add-on (Manifest V2, plain JavaScript, no build step)
   manifest.json
   background.js       tool executor, tab scoping and groups, bridge connection, chat relay, site permissions
   content.js          page outline, element search, simulated input, forms, JS evaluation, console capture, indicator
-  early.js            document_start helper (console capture before page scripts run)
+  early.js            console capture from the first line of a page (registered only while Claude has tabs)
   tools.json          tool definitions shared by the add-on and the MCP server
   sidebar/            chat UI
 native-host/
