@@ -794,6 +794,7 @@ class VersionTests(BridgeTestCase):
         self.assertEqual(first[0], "ok")
         self.assertEqual(len(first), 2, first)
         self.assertIn("older than 0.0.4", first[1])
+        self.assertTrue(first[1].startswith("\n\nTell the user:"), first[1])  # not run into the result's last line
         self.assertIn("restart the browser", first[1])
         self.assertEqual(self.texts(client.call("tabs_context", {})), ["ok"])  # once per session
 

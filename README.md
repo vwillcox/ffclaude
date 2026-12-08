@@ -177,7 +177,8 @@ them, as it does for any other tool, unless you allow them in its settings.
 
 **Claude Code can only use tabs it opened, or tabs you gave it.** To hand over one of your own tabs, drag it into the
 **Claude Code** group, or right-click the tab (or the toolbar button) and choose **Let Claude Code control this tab**.
-The toolbar badge shows how many tabs Claude Code controls.
+To take it back, drag it out of the group or choose **Take this tab back from Claude Code**. The toolbar badge shows
+how many tabs Claude Code controls.
 
 ## Using the sidebar
 
@@ -210,7 +211,8 @@ under it.
   go into the **Claude** group.
 * Pinned tabs and Zen Essentials are never moved into a group, because grouping would unpin them.
 * If you rename a group, ffclaude stops changing its label. ffclaude only ever touches groups it created.
-* After a browser restart the groups come back with your session, and the tabs in them belong to Claude again.
+* When the browser restores your previous session, the groups come back with it, and the tabs in them belong to
+  Claude again.
 * To turn grouping off, untick *Group Claude's tabs in the tab bar* in the sidebar's Settings.
 
 ## Stopping Claude
@@ -218,7 +220,8 @@ under it.
 While Claude reads or acts on a page, the page gets an orange glow and a **Claude: …** pill with a **Stop** button.
 Stop blocks every further action in that tab, for both the sidebar and Claude Code (Claude can't close the tab
 either), until you click **Let Claude continue** (or send a new sidebar message from that tab). It lasts until then,
-even if the add-on updates meanwhile. Only a real click counts: the page itself can't press these buttons.
+even if the add-on updates or the browser restarts meanwhile. Only a real click counts: the page itself can't press
+these buttons.
 
 A web page can cover or hide that pill, so there are also controls in the browser itself, which no page can touch:
 

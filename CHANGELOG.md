@@ -12,8 +12,9 @@
   update instead of failing in confusing ways.
 * **Stop controls a web page can't hide.** Right-click a tab (or the toolbar button) → **Stop Claude in this tab**,
   or set a shortcut for **Stop Claude in the current tab** in Manage Extension Shortcuts. Stop now also lasts through
-  an add-on update, keeps Claude from closing the tab, and the on-page pill shows while Claude reads a page too, not
-  only while it clicks or types.
+  an add-on update or a browser restart, keeps Claude from closing the tab, and the on-page pill shows while Claude reads a page too, not
+  only while it clicks or types. The menu item for taking a tab back is now **Take this tab back from Claude Code**
+  (it was "Stop letting Claude Code control this tab", too easy to mistake for Stop).
 * **Privacy, spelled out.** A new README section, [What Claude sees, and where it goes](README.md#what-claude-sees-and-where-it-goes),
   lists what reaches Anthropic through your Claude Code session (including the title and URL of the tab you're
   looking at, with each sidebar message) and what stays on your computer (sidebar transcripts in
@@ -33,13 +34,22 @@
 
 * `read_page` says when it stopped because the page has too many elements, instead of blaming the character limit.
 * A sidebar chat can no longer close tabs in another window.
+* After the add-on restarted (an update does that), a page could keep showing Claude's pill with a button that no
+  longer did anything. ffclaude now removes it, and redraws a working one in tabs that are still stopped. The pill
+  also comes back when a stopped tab's page reloads.
+* **Claude Code lost its tabs when the browser restarted.** The "Claude Code" group came back with your session, but
+  ffclaude had forgotten it as the browser closed, so the tabs in it were no longer Claude's. They are again now.
+* Claude's first action in a tab the browser had unloaded (Zen unloads idle tabs, and a restored session starts with
+  them unloaded) could fail with "Missing host permission for the tab".
 
 ### Development
 
 * GitHub Actions: every action updated to its Node 24 release (no more Node 20 deprecation warnings).
 * Release runs skip the macOS test jobs, which could wait hours for one of GitHub's macOS runners. Every push still
   runs them. (0.0.3 was released with this change too.)
-* End-to-end tests: `--addon-version` packages the add-on as another version, to test the version advice.
+* End-to-end tests: `--addon-version` packages the add-on as another version, to test the version advice. The tests
+  now also use the tab's right-click menu as a user would (Stop, Let Claude continue), restart the add-on with a tab
+  stopped, and restart the browser itself.
 
 ## 0.0.3 (2026-12-08)
 

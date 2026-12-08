@@ -34,6 +34,8 @@ import threading
 import time
 import zipfile
 
+from marionette_client import Marionette, free_port
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TESTS = os.path.join(ROOT, "tests")
 BRIDGE = os.path.join(ROOT, "native-host", "ffclaude_bridge.py")
@@ -58,6 +60,7 @@ PREFS = {
     "extensions.update.enabled": False,  # the add-on's update_url points at GitHub; keep tests offline
     "browser.tabs.warnOnClose": False,
     "zen.welcome-screen.seen": True,
+    "browser.startup.page": 3,  # restore the session, as most people's browsers do (see run_restart_checks)
 }
 
 
@@ -324,12 +327,14 @@ def run_tool_checks(mcp, base, tmp, r, addon_version=BRIDGE_VERSION):
     if not r.check("tabs_create opens the test page", m and "e2e_page.html" in text, text):
         return
     tab = int(m.group(1))
-    _, text, _ = mcp.call("tabs_context")
+    res, text, _ = mcp.call("tabs_context")
     r.check("tabs_context lists the new tab", f"tabId {tab}" in text and "ffclaude test page" in text, text)
     differ = addon_version != BRIDGE_VERSION
     r.check("tabs_context passes on update advice exactly when the add-on and bridge versions differ"
             + (f" ({addon_version} vs {BRIDGE_VERSION})" if differ else ""),
             ("Tell the user:" in text and f"version {addon_version}" in text
+             # on a line of its own: Claude Code runs a result's text blocks together
+             and res["content"][-1]["text"].startswith("\n\nTell the user:")
              # the older side is the one to update
              and ("git pull" if version_key(addon_version) > version_key(BRIDGE_VERSION) else "Check for Updates") in text)
             if differ else "Tell the user:" not in text, text)
@@ -531,6 +536,182 @@ def run_tool_checks(mcp, base, tmp, r, addon_version=BRIDGE_VERSION):
     return tab
 
 
+# Opens a tab's right-click menu in the browser window, lists ffclaude's items and, with a label, clicks that item:
+# the same menu a user gets, which a web page can't reach.
+TAB_MENU_JS = """
+const [urlPart, label] = arguments;
+return (async () => {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Claude's tab may be in another window (Zen can open one), so look in every browser window.
+  let tab = null;
+  const seen = [];
+  for (const win of Services.wm.getEnumerator('navigator:browser')) {
+    for (const t of win.gBrowser.tabs) {
+      const spec = t.linkedBrowser.currentURI.spec;
+      seen.push(spec);
+      if (!tab && spec.includes(urlPart)) tab = t;
+    }
+  }
+  if (!tab) return { error: 'no tab showing ' + urlPart, tabs: seen };
+  // Opened from a script, the menu is for the selected tab (Zen ignores the anchor), so select it first.
+  tab.ownerDocument.defaultView.gBrowser.selectedTab = tab;
+  const menu = tab.ownerDocument.getElementById('tabContextMenu');
+  const shown = new Promise((r) => menu.addEventListener('popupshown', r, { once: true }));
+  menu.openPopup(tab, 'after_start', 0, 0, true, false, null);
+  await shown;
+  const ours = () => [...menu.querySelectorAll('menuitem')]
+    .filter((m) => !m.hidden && /Claude/.test(m.getAttribute('label') || ''));
+  // ffclaude updates its items as the menu opens (menus.onShown), and the menu is then rebuilt.
+  let item = null;
+  for (let i = 0; i < 50; i++) {
+    await sleep(100);
+    item = label ? ours().find((m) => m.getAttribute('label') === label) : null;
+    if (item || (!label && i >= 10)) break;
+  }
+  const labels = ours().map((m) => m.getAttribute('label'));
+  if (item) item.doCommand();
+  menu.hidePopup();
+  return { labels, clicked: !!item };
+})();
+"""
+
+# Restarts the add-on, as an update does: a temporary add-on is reloaded, an installed one switched off and on.
+RESTART_ADDON_JS = """
+const id = arguments[0];
+return (async () => {
+  const { AddonManager } = ChromeUtils.importESModule('resource://gre/modules/AddonManager.sys.mjs');
+  const addon = await AddonManager.getAddonByID(id);
+  if (addon.temporarilyInstalled) await addon.reload();
+  else { await addon.disable(); await addon.enable(); }
+  return true;
+})();
+"""
+
+# What the page holds of ffclaude's indicator: how many there are and whether one shows (it is the same element
+# whichever copy of the content script made it, so a leftover from before a restart counts too).
+INDICATORS_JS = """
+const hosts = [...document.querySelectorAll('ffclaude-indicator')];
+return { count: hosts.length, shown: hosts.some((h) => h.style.getPropertyValue('display') !== 'none') };
+"""
+
+
+def tab_menu(m, url_part, label=None):
+    return m.js(TAB_MENU_JS, url_part, label) or {}
+
+
+def page_js(m, url_part, script):
+    """Runs a script in the page of the tab showing url_part (through Marionette, so it works in stopped tabs)."""
+    m.cmd("Marionette:SetContext", {"value": "content"})
+    try:
+        res = m.cmd("WebDriver:GetWindowHandles")
+        for handle in res if isinstance(res, list) else res.get("value", []):
+            m.cmd("WebDriver:SwitchToWindow", {"handle": handle, "focus": False})
+            if url_part in (m.cmd("WebDriver:GetCurrentURL").get("value") or ""):
+                return m.js(script)
+        return None
+    finally:
+        m.cmd("Marionette:SetContext", {"value": "chrome"})
+
+
+def call_when_connected(mcp, tool, timeout=60, **args):
+    """Calls a tool, waiting while the add-on and its bridge (re)start."""
+    deadline = time.time() + timeout
+    while True:
+        res, text, images = mcp.call(tool, **args)
+        if "isn't connected" not in text or time.time() > deadline:
+            return res, text, images
+        time.sleep(0.5)
+
+
+def run_stop_checks(mcp, m, base, r):
+    """Stop from the browser's own menu, and Stop lasting through an add-on restart (an update restarts it)."""
+    print("\n== Stop")
+    _, text, _ = mcp.call("tabs_create", url=f"{base}/page2.html?stop")
+    found = re.search(r"Created tab (\d+)", text)
+    if not r.check("a tab to stop", found, text):
+        return
+    tab = int(found.group(1))
+    page = "page2.html?stop"
+    menu = tab_menu(m, page)
+    r.check("Claude's tab has Stop and Take back in its menu, and no Continue",
+            "Stop Claude in this tab" in menu.get("labels", [])
+            and "Take this tab back from Claude Code" in menu.get("labels", [])
+            and "Let Claude continue in this tab" not in menu.get("labels", []), menu)
+    menu = tab_menu(m, page, "Stop Claude in this tab")
+    r.check("the tab menu's Stop item can be clicked", menu.get("clicked"), menu)
+    time.sleep(0.5)
+    res, text, _ = mcp.call("computer", tabId=tab, action="scroll", coordinate=[100, 100], scroll_direction="down")
+    r.check("after Stop, Claude's actions in the tab are refused", res.get("isError") and "pressed Stop" in text, text)
+    res, text, _ = mcp.call("tabs_close", tabId=tab)
+    r.check("after Stop, Claude can't close the tab", res.get("isError") and "left open" in text, text)
+    shown = page_js(m, page, INDICATORS_JS) or {}
+    r.check("after Stop, the page shows one indicator", shown.get("count") == 1 and shown.get("shown"), shown)
+
+    m.js(RESTART_ADDON_JS, EXT_ID)
+    res, text, _ = call_when_connected(mcp, "computer", tabId=tab, action="scroll", coordinate=[100, 100],
+                                       scroll_direction="down")
+    r.check("Stop lasts through an add-on restart", res.get("isError") and "pressed Stop" in text, text)
+    time.sleep(1)
+    shown = page_js(m, page, INDICATORS_JS) or {}
+    r.check("after the restart, the page has one indicator (the old one removed, a live one shown)",
+            shown.get("count") == 1 and shown.get("shown"), shown)
+    menu = tab_menu(m, page, "Let Claude continue in this tab")
+    r.check("after the restart, the tab menu offers Let Claude continue", menu.get("clicked"), menu)
+    time.sleep(0.5)
+    res, text, _ = mcp.call("computer", tabId=tab, action="scroll", coordinate=[100, 100], scroll_direction="down")
+    r.check("after Let Claude continue, Claude can act again", not res.get("isError"), text)
+    shown = page_js(m, page, INDICATORS_JS) or {}
+    r.check("the page still has just one indicator", shown.get("count") == 1, shown)
+    _, text, _ = mcp.call("tabs_close", tabId=tab)
+    r.check("the tab closes once Claude may continue", "Closed tab" in text, text)
+
+
+def select_tab(m, url_part):
+    m.js("const t = [...Services.wm.getEnumerator('navigator:browser')].flatMap((w) => [...w.gBrowser.tabs])"
+         "  .find((t) => t.linkedBrowser.currentURI.spec.includes(arguments[0]));"
+         "if (t) t.ownerDocument.defaultView.gBrowser.selectedTab = t; return !!t", url_part)
+
+
+def run_restart_checks(mcp, m, base, r, quit_and_relaunch):
+    """After the browser itself restarts, Claude's tab group is Claude's again and a Stop is still on its tab, though
+    tab ids start afresh and the session comes back with its tabs unloaded. Returns the new Marionette client."""
+    print("\n== Browser restart")
+    mcp.call("tabs_create", url=f"{base}/page2.html?restart-stop")
+    mcp.call("tabs_create", url=f"{base}/e2e_page.html?restart-other")
+    menu = tab_menu(m, "page2.html?restart-stop", "Stop Claude in this tab")
+    r.check("a tab is stopped before the restart", menu.get("clicked"), menu)
+    time.sleep(1)
+    m = quit_and_relaunch(m)
+    _, text, _ = call_when_connected(mcp, "tabs_context")
+    stop = re.search(r"tabId (\d+)[^\n]*page2\.html\?restart-stop", text)
+    other = re.search(r"tabId (\d+)[^\n]*e2e_page\.html\?restart-other", text)
+    if not r.check("after a browser restart, the tabs in Claude's group are Claude's again", stop and other, text):
+        return m
+    stop, other = int(stop.group(1)), int(other.group(1))
+    res, text, _ = mcp.call("computer", tabId=stop, action="scroll", coordinate=[100, 100], scroll_direction="down")
+    r.check("after a browser restart, the stopped tab is still stopped", res.get("isError") and "pressed Stop" in text,
+            text)
+    res, text, _ = mcp.call("computer", tabId=other, action="scroll", coordinate=[100, 100], scroll_direction="down")
+    r.check("after a browser restart, Claude can act in its other tab (restored unloaded)", not res.get("isError"),
+            text)
+    select_tab(m, "page2.html?restart-stop")  # loads it
+    time.sleep(2)
+    shown = page_js(m, "page2.html?restart-stop", INDICATORS_JS) or {}
+    r.check("a stopped tab's page shows the pill when it loads", shown.get("count") == 1 and shown.get("shown"), shown)
+    tab_menu(m, "page2.html?restart-stop", "Let Claude continue in this tab")
+    time.sleep(0.5)
+    for tab in (stop, other):
+        mcp.call("tabs_close", tabId=tab)
+    return m
+
+
+def wait_gone(proc, profile, timeout=60):
+    """Waits for the browser to quit (on macOS it relaunches itself at startup, so also look for the profile)."""
+    deadline = time.time() + timeout
+    while time.time() < deadline and (proc.poll() is None or _quiet(["pgrep", "-f", profile]) == 0):
+        time.sleep(0.2)
+
+
 def run_claude_check(base, runtime, r):
     print("\n== Real Claude Code (your login, Haiku) driving the browser")
     # Find claude the way the sidebar does: claude_path from ffclaude's config, then PATH, then the usual install
@@ -592,32 +773,41 @@ def main():
     host_name = f"ffclaude_e2e_{os.getpid()}" if MACOS else HOST_NAME
     xpi = os.path.join(tmp, "ffclaude-test.xpi") if args.temporary_addon else None
     profile = build_profile(tmp, host_name, xpi, args.addon_version if args.addon_version != BRIDGE_VERSION else None)
-    mport = None
-    if args.temporary_addon:
-        from marionette_client import free_port
-        mport = free_port()
-        with open(os.path.join(profile, "user.js"), "a") as f:
-            f.write(f'user_pref("marionette.port", {mport});\n')
+    # Marionette drives the browser's own UI (the tab menu) and restarts the add-on; it also loads a temporary add-on.
+    mport = free_port()
+    with open(os.path.join(profile, "user.js"), "a") as f:
+        f.write(f'user_pref("marionette.port", {mport});\n')
     outside = install_native_manifest(home, tmp, host_name)
     srv, base = start_server()
     print(f"browser: {browser}\ntemp:    {tmp}\nserver:  {base}")
 
     env = dict(os.environ, HOME=home, XDG_RUNTIME_DIR=runtime, XDG_CONFIG_HOME=os.path.join(home, ".config"),
                XDG_CACHE_HOME=os.path.join(home, ".cache"), MOZ_HEADLESS="1", MOZ_HEADLESS_WIDTH="1280",
-               MOZ_HEADLESS_HEIGHT="900")
+               MOZ_HEADLESS_HEIGHT="900", MOZ_REMOTE_ALLOW_SYSTEM_ACCESS="1")
     if args.transport == "tcp":
         env["FFCLAUDE_TRANSPORT"] = "tcp"
-    extra = ["--marionette"] if args.temporary_addon else []
-    zen = subprocess.Popen([browser, "--headless", "--no-remote", *extra, "--profile", profile, "about:blank"], env=env,
-                           stdout=subprocess.DEVNULL, stderr=open(os.path.join(tmp, "browser.log"), "w"),
-                           start_new_session=True)
+    def launch(*urls):
+        return subprocess.Popen([browser, "--headless", "--no-remote", "--marionette", "--profile", profile, *urls],
+                                env=env, stdout=subprocess.DEVNULL, stderr=open(os.path.join(tmp, "browser.log"), "a"),
+                                start_new_session=True)
+
+    def quit_and_relaunch(m):
+        nonlocal zen
+        try:
+            m.cmd("Marionette:Quit", {"flags": ["eAttemptQuit"]})
+        except Exception:
+            pass  # the connection may close before the reply
+        wait_gone(zen, profile)
+        zen = launch()
+        return Marionette(mport)
+
+    zen = launch("about:blank")
     r = Results()
     mcp = None
     marionette = None
     try:
+        marionette = Marionette(mport)
         if args.temporary_addon:
-            from marionette_client import Marionette
-            marionette = Marionette(mport, chrome=False)
             r.check("the add-on loads as a temporary add-on", marionette.install_addon(xpi) == EXT_ID)
         sock = wait_for_socket(runtime)
         if not r.check("browser started the extension and its native host", sock is not None,
@@ -631,6 +821,9 @@ def main():
         mcp_env.pop("FFCLAUDE_SOCKET", None)
         mcp = MCP(mcp_env)
         run_tool_checks(mcp, base, tmp, r, args.addon_version)
+        run_stop_checks(mcp, marionette, base, r)
+        if not args.temporary_addon:  # a temporary add-on is gone after a browser restart
+            marionette = run_restart_checks(mcp, marionette, base, r, quit_and_relaunch)
         if args.with_claude:
             run_claude_check(base, runtime, r)
     finally:

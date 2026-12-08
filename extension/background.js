@@ -65,6 +65,8 @@ const state = {
   approvedHost: new Map(),        // tabId -> the site the current tool call checked; content ops refuse any other site
   pendingPermission: new Map(),   // "windowId|chatId|host" -> Promise<boolean>, so parallel calls ask only once
   trackingSync: Promise.resolve(), // the latest syncTracking() run (see "network capture")
+  ready: null,                // restoreTabs(): tool calls wait for it, so a Stop is back before Claude can act
+  savingStops: Promise.resolve(),
 };
 
 class ToolError extends Error {}
@@ -145,25 +147,62 @@ function fitSize(width, height) {
 
 function tabSet(origin) { return origin === 'mcp' ? state.mcpTabs : state.sidebarTabs; }
 
-// Kept for the browser session, so an add-on restart (an update, say) neither forgets Claude's tabs nor lifts a Stop.
-async function persistTabs() {
-  try {
-    await browser.storage.session.set({ mcpTabs: [...state.mcpTabs], stoppedTabs: [...state.stoppedTabs] });
-  } catch { /* storage.session unavailable: tabs are simply forgotten on restart */ }
+// Firefox restarts the add-on to update it, and that clears storage.session as well as memory. Claude's tabs come
+// back through their tab groups (restoreGroups); Stops are kept in local storage. A tab id only lasts for one browser
+// session, so each Stop also notes the tab's page (see restoreStops).
+function saveStops() {
+  state.savingStops = state.savingStops.then(() => state.ready).then(async () => {
+    const stops = [];
+    for (const id of state.stoppedTabs) {
+      try { stops.push({ id, url: (await browser.tabs.get(id)).url }); } catch { /* closed */ }
+    }
+    await browser.storage.local.set({ stoppedTabs: stops });
+  }).catch(() => {});
+  return state.savingStops;
 }
 
 async function restoreTabs() {
-  try {
-    const saved = await browser.storage.session.get(['mcpTabs', 'stoppedTabs']);
-    for (const id of saved.mcpTabs || []) {
-      try { await browser.tabs.get(id); state.mcpTabs.add(id); } catch { /* gone */ }
-    }
-    for (const id of saved.stoppedTabs || []) {
-      try { await browser.tabs.get(id); state.stoppedTabs.add(id); } catch { /* gone */ }
-    }
-  } catch { /* ignore */ }
+  let saved = [];
+  try { saved = (await browser.storage.local.get('stoppedTabs')).stoppedTabs || []; } catch { /* ignore */ }
   await restoreGroups();
+  if (Array.isArray(saved) && saved.length) await restoreStops(saved);
   updateBadge();
+  broadcastStatus();
+}
+
+// A Stop comes back on its tab if that tab still shows the same page. After a browser restart tab ids are handed out
+// afresh, so a Stop whose tab is gone goes to each of Claude's tabs showing its page instead: better one tab too many
+// stopped than one too few.
+async function restoreStops(saved) {
+  let tabs;
+  try { tabs = await browser.tabs.query({}); } catch { return; }
+  const pages = new Set();
+  for (const stop of saved) {
+    if (!stop || typeof stop.url !== 'string') continue;
+    const same = tabs.find((t) => t.id === stop.id && t.url === stop.url);
+    if (same) pages.add(same.id);
+    for (const t of same ? [same] : tabs.filter((t) => t.url === stop.url)) {
+      if (tracked(t.id)) state.stoppedTabs.add(t.id);
+    }
+  }
+  for (const id of state.stoppedTabs) refreshTabGroup(id);
+  // The pages still show the pill the old copy of the add-on drew, whose button no longer works.
+  for (const id of new Set([...pages, ...state.stoppedTabs])) redrawIndicator(id);
+  saveStops();
+}
+
+const REMOVE_INDICATORS = "for (const el of document.querySelectorAll('ffclaude-indicator')) el.remove();";
+
+async function redrawIndicator(tabId) {
+  try {
+    if ((await browser.tabs.get(tabId)).discarded) return; // nothing drawn: the page isn't loaded
+    if (!state.stoppedTabs.has(tabId)) {
+      await browser.tabs.executeScript(tabId, { code: REMOVE_INDICATORS, frameId: 0 });
+      return;
+    }
+    await ensureContent(tabId); // a new content.js removes the old pill as it loads
+    await browser.tabs.sendMessage(tabId, { op: 'stopped', stopped: true }, { frameId: 0 });
+  } catch { /* a page extensions can't script, or the tab closed */ }
 }
 
 async function getTab(tabId, ctx) {
@@ -175,7 +214,7 @@ async function getTab(tabId, ctx) {
       : `Tab ${tabId} is not shared with you. Call tabs_context to list the tabs you can use, or tabs_create to open one.`);
   }
   const gone = () => {
-    set.delete(tabId); persistTabs(); updateBadge();
+    set.delete(tabId); updateBadge();
     return new ToolError(`Tab ${tabId} no longer exists. Call tabs_context to see your tabs.`);
   };
   let tab;
@@ -289,7 +328,6 @@ async function listTabs(ctx) {
     if (ctx.origin === 'sidebar' && t.windowId !== win) continue; // another window's sidebar tab
     tabs.push(t);
   }
-  persistTabs();
   updateBadge();
   return tabs;
 }
@@ -323,7 +361,6 @@ async function createTab(ctx, url) {
   }
   tabSet(ctx.origin).add(tab.id);
   state.lastTab[ctx.origin] = tab.id;
-  persistTabs();
   updateBadge();
   await state.trackingSync; // network and console capture must be listening before the page starts loading
   await addToGroup(tab, ctx.origin);
@@ -495,7 +532,6 @@ async function restoreGroups() {
     }
   }
   saveGroups();
-  persistTabs();
 }
 
 // The user dragged a tab into or out of one of Claude's groups (or ungrouped it).
@@ -515,7 +551,7 @@ browser.tabs.onUpdated.addListener((tabId, change) => {
     if (!tabSet(origin).has(tabId)) { tabSet(origin).add(tabId); changed = true; }
     refreshGroupLabel(change.groupId);
   }
-  if (changed) { persistTabs(); broadcastStatus(); }
+  if (changed) broadcastStatus();
 }, { properties: ['groupId'] });
 
 if (browser.tabGroups) {
@@ -524,13 +560,16 @@ if (browser.tabGroups) {
     if (!origin) return;
     groupLabel(g.id).custom = !groupTitles(GROUP_STYLE[origin].title).includes(g.title);
   });
-  browser.tabGroups.onRemoved.addListener((g) => {
+  browser.tabGroups.onRemoved.addListener((g, info) => {
     const origin = groupOrigin(g.id);
     if (!origin) return;
-    if (state.groups[origin].get(g.windowId) === g.id) state.groups[origin].delete(g.windowId);
     const l = state.groupLabels.get(g.id);
     if (l) clearTimeout(l.timer);
     state.groupLabels.delete(g.id);
+    // A closing window (the browser quitting, say) takes its groups with it, and session restore brings them back
+    // with the same ids: keep them, so their tabs are Claude's again after a restart (see restoreGroups).
+    if (info && info.isWindowClosing) return;
+    if (state.groups[origin].get(g.windowId) === g.id) state.groups[origin].delete(g.windowId);
     saveGroups();
   });
 }
@@ -591,7 +630,14 @@ async function ensureContent(tabId) {
   } catch { /* not injected yet */ }
   try {
     const t = await browser.tabs.get(tabId);
-    if (t.discarded) { await browser.tabs.reload(tabId); await waitForStatus(tabId, 'complete', 15000); }
+    if (t.discarded) {
+      // An unloaded tab (Zen unloads idle tabs; a restored session starts with them) already reads "complete":
+      // wait for the reload to start before waiting for it to finish.
+      const loading = waitForStatus(tabId, 'loading', 5000);
+      await browser.tabs.reload(tabId);
+      await loading;
+      await waitForStatus(tabId, 'complete', 15000);
+    }
     await browser.tabs.executeScript(tabId, { file: '/content.js', runAt: 'document_start', frameId: 0 });
   } catch (e) {
     throw new ToolError(`Can't access this page (${errText(e)}). Firefox doesn't let extensions script some pages: about: pages, addons.mozilla.org, view-source, reader view and the PDF viewer. Navigate to a normal web page first.`);
@@ -932,8 +978,11 @@ function onCommitted(d) {
   }
   state.lastHost.set(d.tabId, host);
   state.frames.delete(d.tabId);
-  // Inject early so console capture starts with the new page.
-  browser.tabs.executeScript(d.tabId, { file: '/content.js', runAt: 'document_start', frameId: 0 }).catch(() => {});
+  // Inject early so console capture starts with the new page; in a stopped tab the new page shows the pill too.
+  browser.tabs.executeScript(d.tabId, { file: '/content.js', runAt: 'document_start', frameId: 0 })
+    .then(() => state.stoppedTabs.has(d.tabId)
+      && browser.tabs.sendMessage(d.tabId, { op: 'stopped', stopped: true }, { frameId: 0 }))
+    .catch(() => {});
 }
 
 /* ------------------------------------------------------------------ key handling that needs the browser */
@@ -997,8 +1046,6 @@ const HANDLERS = {
     set.delete(a.tabId);
     state.frames.delete(a.tabId);
     state.network.delete(a.tabId);
-    state.stoppedTabs.delete(a.tabId);
-    persistTabs();
     updateBadge();
     try { await browser.tabs.remove(a.tabId); } catch { /* already closed */ }
     const left = await listTabs(ctx);
@@ -1188,6 +1235,7 @@ const HANDLERS = {
 
 async function runTool(name, args, ctx) {
   await toolsReady;
+  await state.ready;
   const def = toolsByName.get(name);
   if (!def || (def.mcpOnly && ctx.origin !== 'mcp')) return errorResult(`Unknown tool: ${name}`);
   const input = args && typeof args === 'object' ? args : {};
@@ -1198,7 +1246,7 @@ async function runTool(name, args, ctx) {
     const result = await HANDLERS[name](input, ctx);
     // Terminal sessions don't see the sidebar's banner: have Claude pass the update advice on.
     const problem = name === 'tabs_context' && ctx.origin === 'mcp' ? versionProblem() : null;
-    if (problem) result.content.push({ type: 'text', text: `Tell the user: ${problem.text}` });
+    if (problem) result.content.push({ type: 'text', text: `\n\nTell the user: ${problem.text}` });
     return result;
   } catch (e) {
     if (!(e instanceof ToolError)) console.error(`[ffclaude] ${name} failed`, e);
@@ -1343,7 +1391,7 @@ async function chatSend(msg) {
       if (!state.chatShared.has(msg.chatId)) state.chatShared.set(msg.chatId, new Set());
       state.chatShared.get(msg.chatId).add(active.id);
     }
-    if (state.stoppedTabs.delete(active.id)) persistTabs();
+    if (state.stoppedTabs.delete(active.id)) saveStops();
     browser.tabs.sendMessage(active.id, { op: 'stopped', stopped: false }, { frameId: 0 }).catch(() => {});
     refreshTabGroup(active.id);
     // The title is written by the website: quote it so it can't close this block or pass for the user's words.
@@ -1396,13 +1444,12 @@ async function setShared(tabId, share) {
     state.mcpTabs.delete(tabId);
     if (state.inGroup.get(tabId)?.origin === 'mcp') await removeFromGroup(tabId);
   }
-  persistTabs();
   broadcastStatus();
 }
 
 async function stopTab(tabId) {
   state.stoppedTabs.add(tabId);
-  persistTabs();
+  saveStops();
   browser.tabs.sendMessage(tabId, { op: 'stopped', stopped: true }, { frameId: 0 }).catch(() => {});
   browser.runtime.sendMessage({ type: 'tab_stopped', tabId }).catch(() => {});
   // Forget recent activity, so the label goes straight back to idle when the user lets Claude continue.
@@ -1418,7 +1465,7 @@ async function stopTab(tabId) {
 
 async function resumeTab(tabId) {
   state.stoppedTabs.delete(tabId);
-  persistTabs();
+  saveStops();
   browser.tabs.sendMessage(tabId, { op: 'stopped', stopped: false }, { frameId: 0 }).catch(() => {});
   refreshTabGroup(tabId);
   broadcastStatus();
@@ -1436,7 +1483,7 @@ browser.menus.onShown.addListener(async (info, tab) => {
   const shared = state.mcpTabs.has(tab.id);
   const stopped = state.stoppedTabs.has(tab.id);
   await browser.menus.update('ffclaude-stop', { visible: tracked(tab.id) && !stopped });
-  await browser.menus.update('ffclaude-share', { title: shared ? 'Stop letting Claude Code control this tab' : 'Let Claude Code control this tab' });
+  await browser.menus.update('ffclaude-share', { title: shared ? 'Take this tab back from Claude Code' : 'Let Claude Code control this tab' });
   await browser.menus.update('ffclaude-resume', { visible: stopped });
   browser.menus.refresh();
 });
@@ -1455,7 +1502,11 @@ browser.commands.onCommand.addListener(async (command) => {
   if (tab && tracked(tab.id) && !state.stoppedTabs.has(tab.id)) stopTab(tab.id);
 });
 
-browser.tabs.onRemoved.addListener((tabId) => {
+// A stopped tab's page is how its Stop is found again after a restart (see restoreStops): keep it current when the
+// user moves the tab to another page.
+browser.tabs.onUpdated.addListener((tabId) => { if (state.stoppedTabs.has(tabId)) saveStops(); }, { properties: ['url'] });
+
+browser.tabs.onRemoved.addListener((tabId, info) => {
   const grouped = state.inGroup.get(tabId);
   state.inGroup.delete(tabId);
   if (grouped && grouped.groupId != null) refreshGroupLabel(grouped.groupId);
@@ -1467,7 +1518,8 @@ browser.tabs.onRemoved.addListener((tabId) => {
   state.lastHost.delete(tabId);
   state.approvedHost.delete(tabId);
   for (const tabs of state.chatShared.values()) tabs.delete(tabId);
-  if (had || wasStopped) persistTabs();
+  // A tab closed with its window (as when the browser quits) keeps its saved Stop: session restore may bring it back.
+  if (wasStopped && !(info && info.isWindowClosing)) saveStops();
   if (had) broadcastStatus();
 });
 
@@ -1547,6 +1599,6 @@ browser.runtime.onMessage.addListener((msg, sender) => {
   }
 });
 
-restoreTabs();
+state.ready = restoreTabs();
 connectBridge();
 updateBadge();

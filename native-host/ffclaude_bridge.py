@@ -1725,8 +1725,8 @@ class McpServer:
             elif (name == "computer" and args.get("action") in ("screenshot", "zoom")
                     and args.get("save_to_disk") and not result.get("isError")):
                 result = save_images(result)
-        if note:
-            result["content"].append({"type": "text", "text": note})
+        if note:  # Claude Code runs text blocks together: start the note on a line of its own
+            result["content"].append({"type": "text", "text": "\n\n" + note})
         return result
 
 

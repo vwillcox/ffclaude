@@ -11,6 +11,10 @@
   if (window.__ffclaudeLoaded) return;
   window.__ffclaudeLoaded = true;
 
+  // A copy of this script from before the add-on restarted (to update, say) is gone, but the indicator it drew can
+  // still be on the page, with a Stop button that no longer does anything.
+  if (window === window.top) for (const old of document.querySelectorAll('ffclaude-indicator')) old.remove();
+
   const PAGE = window.wrappedJSObject; // the page's own window (Firefox "waived Xray")
 
   /* ================================================================ refs */
@@ -1455,8 +1459,10 @@
     stopped: ({ stopped: s }) => {
       stopped = !!s;
       clearTimeout(hideTimer);
-      if (stopped) renderOverlay();
-      else if (ov) setOverlayShown(false);
+      const show = () => { if (stopped) renderOverlay(); else if (ov) setOverlayShown(false); };
+      // Sent as a stopped tab's new page starts loading, when there may be no <html> element to add the pill to yet.
+      if (document.documentElement) show();
+      else document.addEventListener('DOMContentLoaded', show, { once: true });
       return { ok: true };
     },
   };

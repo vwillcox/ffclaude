@@ -162,8 +162,8 @@ Background → sidebars (broadcast with `browser.runtime.sendMessage`; every ope
 * `{type:"chat_event", chatId, event}`, `{type:"chat_exit", chatId, code, signal, stderr}`, `{type:"chat_error", chatId, error}` — relayed from the host
 * `{type:"permission_request", host, windowId, chatId}` — **a request**: the sidebar of window `windowId` (and, when `chatId` is not null, only the sidebar whose chat it is) must return (from its `onMessage` listener) a Promise resolving to `"once"` (the "Allow for this chat" button: the site is allowed for that chat until it is closed), `"always"` or `"deny"` after asking the user; sidebars of other windows must return `undefined` (not handle it). Sidebars ignore messages sent from tabs (`sender.tab`): only extension pages talk to them.
 
-`browser.storage.session` (cleared when the browser closes): `mcpTabs` and `stoppedTabs` (background: Claude Code's
-tabs and the tabs where the user pressed Stop, so an add-on restart keeps both), and the sidebar's displayed
-conversation per window.
+`browser.storage.session` (cleared when the browser closes, and also whenever the add-on restarts, as it does to
+update): the sidebar's displayed conversation per window. Claude's tabs come back after a restart through their tab
+groups (`ownGroups` below).
 
-`browser.storage.local` keys used by the sidebar and background: `model` (`""` = Claude Code default, or an alias), `askPerSite` (bool, default true), `allowedSites` (array of hostnames), `groupTabs` (bool, default true: keep Claude's tabs in "Claude Code" / "Claude" tab groups), `ownGroups` (background only: `{mcp: [groupId], sidebar: [groupId]}`, the tab groups ffclaude created).
+`browser.storage.local` keys used by the sidebar and background: `model` (`""` = Claude Code default, or an alias), `askPerSite` (bool, default true), `allowedSites` (array of hostnames), `groupTabs` (bool, default true: keep Claude's tabs in "Claude Code" / "Claude" tab groups), `ownGroups` (background only: `{mcp: [groupId], sidebar: [groupId]}`, the tab groups ffclaude created; a group closed with its window, as when the browser quits, is kept, because session restore brings it back with the same id), `stoppedTabs` (background only: `[{id, url}]`, the tabs where the user pressed Stop and the page each showed. After an add-on restart a Stop goes back on the same tab if it still shows that page; if that tab is gone (tab ids start afresh when the browser restarts), on each of Claude's tabs showing the page).
