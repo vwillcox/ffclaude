@@ -37,6 +37,8 @@
 ### Development
 
 * GitHub Actions: every action updated to its Node 24 release (no more Node 20 deprecation warnings).
+* Release runs skip the macOS test jobs, which could wait hours for one of GitHub's macOS runners. Every push still
+  runs them. (0.0.3 was released with this change too.)
 * End-to-end tests: `--addon-version` packages the add-on as another version, to test the version advice.
 
 ## 0.0.3 (2026-12-08)

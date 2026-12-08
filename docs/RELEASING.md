@@ -43,8 +43,9 @@ from the GitHub release, and installed copies update themselves from there.
    ```
 
 4. Watch **Actions → release**. The workflow:
-   1. runs the tests (unit tests on Linux, macOS and Windows; end-to-end tests in Zen, Firefox, Firefox ESR and
-      Firefox Developer Edition). If any fail, nothing is signed;
+   1. runs the tests (unit tests on Linux and Windows; end-to-end tests in Zen, Firefox, Firefox ESR and Firefox
+      Developer Edition). If any fail, nothing is signed. The macOS unit tests run on every push but not here:
+      GitHub's macOS runners are often short of capacity, and a release shouldn't wait for one;
    2. checks that the tag matches the version in the code and that the changelog has a section for it;
    3. runs Mozilla's add-on linter;
    4. uploads the add-on to AMO for unlisted signing and waits up to 30 minutes for the signed file;

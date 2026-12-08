@@ -5,7 +5,14 @@ on:
     branches: ["**"]  # version tags run these tests through release.yml instead
   pull_request:
   workflow_dispatch:
-  workflow_call:  # release.yml runs the whole suite before it signs anything
+  workflow_call:  # release.yml runs the suite before it signs anything
+    inputs:
+      skip-macos:
+        description: >-
+          Leave out the macOS jobs. Releases do: GitHub's macOS runners are often short of capacity, and a release
+          shouldn't wait hours for one. Every push still runs them.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,7 +24,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # inputs.skip-macos is unset (false) for pushes and pull requests
+        os: ${{ fromJSON(inputs.skip-macos && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest", "macos-latest", "windows-latest"]') }}
         python: ["3.9", "3.13"]
         exclude:
           - os: ubuntu-latest
