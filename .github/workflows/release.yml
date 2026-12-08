@@ -33,6 +33,8 @@ env:
 jobs:
   tests:
     uses: ./.github/workflows/tests.yml
+    with:
+      skip-macos: true  # see tests.yml; macOS is still tested on every push
 
   check:
     name: ${{ github.event_name == 'push' && 'checks' || 'dry run (no signing)' }}
