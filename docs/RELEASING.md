@@ -71,11 +71,18 @@ compromised tool could do:
 
 Two optional settings on GitHub make it stronger. Only the repository owner can change them:
 
-1. **Protect the `release` environment.** The `sign` job runs in an environment called `release` (GitHub creates it
-   on the first run). In **Settings → Environments → release**, add yourself as a *required reviewer*, so each
-   signing waits for your approval, and limit *deployment branches and tags* to `v*` tags. Then move
-   `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` from the repository secrets into this environment's secrets, so no other
-   workflow can read them.
+1. **Protect the `release` environment.** The `sign` job runs in an environment called `release`. GitHub creates
+   it on the first tagged run; to protect that run too, create it first (**Settings → Environments → New
+   environment**, name it `release`). There, add yourself as a *required reviewer*, so each signing waits for your
+   approval, and limit *deployment branches and tags* to `v*` tags. Then move the AMO keys into it, so no other
+   workflow can read them:
+
+   ```bash
+   gh secret set AMO_JWT_ISSUER --env release -R vwillcox/ffclaude   # paste the JWT issuer when asked
+   gh secret set AMO_JWT_SECRET --env release -R vwillcox/ffclaude   # paste the JWT secret when asked
+   gh secret delete AMO_JWT_ISSUER -R vwillcox/ffclaude              # then remove the repository copies
+   gh secret delete AMO_JWT_SECRET -R vwillcox/ffclaude
+   ```
 2. **Protect release tags.** Add a tag ruleset for `v*` (**Settings → Rules → Rulesets**) so only you can create,
    move or delete release tags.
 

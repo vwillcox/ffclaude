@@ -1,7 +1,7 @@
 # ffclaude: Claude in your Firefox-based browser
 
 [![tests](https://github.com/vwillcox/ffclaude/actions/workflows/tests.yml/badge.svg)](https://github.com/vwillcox/ffclaude/actions/workflows/tests.yml)
-![version](https://img.shields.io/badge/version-0.0.2-orange)
+![version](https://img.shields.io/badge/version-0.0.3-orange)
 [![signed release](https://img.shields.io/github/v/release/vwillcox/ffclaude?label=signed%20release&color=brightgreen)](https://github.com/vwillcox/ffclaude/releases/latest)
 ![status](https://img.shields.io/badge/status-early%20preview-yellow)
 [![license](https://img.shields.io/badge/license-MPL--2.0-blue)](LICENSE)
@@ -23,7 +23,7 @@ and your Claude login, so it uses your Pro/Max plan rather than pay-per-token AP
 ![Claude Code filling in a form in Zen, with the orange "Claude Code" tab group and the on-page Stop button](docs/screenshots/claude-code.png)
 
 > [!IMPORTANT]
-> **ffclaude 0.0.2 is an early preview.** Read [Known issues](#known-issues-and-limitations) before you install it. In short:
+> **ffclaude 0.0.3 is an early preview.** Read [Known issues](#known-issues-and-limitations) before you install it. In short:
 > * The add-on is now **signed by Mozilla**. Get `ffclaude-<version>.xpi` from the
 >   [latest release](https://github.com/vwillcox/ffclaude/releases/latest): it installs in **regular Firefox** as
 >   well as Zen and the other Firefox-based browsers, with no `about:config` change, and updates itself.
