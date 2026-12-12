@@ -36,7 +36,7 @@ import tempfile
 import threading
 import time
 
-VERSION = "0.0.3"
+VERSION = "0.0.4"
 # Version of the messages between the add-on and this host (docs/PROTOCOL.md section 1). Raise it, here and in
 # background.js, only for a change the other side can't handle; the add-on then refuses to work with the old side
 # and tells the user which one to update. The add-on updates itself, while this file is a git checkout.
