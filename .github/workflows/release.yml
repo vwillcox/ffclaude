@@ -28,7 +28,7 @@ concurrency:
 
 env:
   # Exact version: this npm code runs in the job that holds the signing keys. Update it on purpose, after a dry run.
-  WEB_EXT: web-ext@8.10.0
+  WEB_EXT: web-ext@10.9.0
 
 jobs:
   tests:
