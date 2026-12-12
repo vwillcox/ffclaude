@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+* Claude Code can now see which of its tabs you've stopped: `tabs_context` marks them **stopped by the user**, so
+  Claude knows to leave them alone instead of finding out from a refused action.
+
 ## 0.0.4 (2026-12-12)
 
 ### Highlights

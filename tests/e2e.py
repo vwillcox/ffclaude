@@ -646,6 +646,9 @@ def run_stop_checks(mcp, m, base, r):
     r.check("after Stop, Claude can't close the tab", res.get("isError") and "left open" in text, text)
     shown = page_js(m, page, INDICATORS_JS) or {}
     r.check("after Stop, the page shows one indicator", shown.get("count") == 1 and shown.get("shown"), shown)
+    _, text, _ = mcp.call("tabs_context")
+    r.check("tabs_context marks the tab as stopped, and says what that means",
+            re.search(rf"tabId {tab} \([^)]*stopped by the user", text) and "pressed Stop" in text, text)
 
     m.js(RESTART_ADDON_JS, EXT_ID)
     res, text, _ = call_when_connected(mcp, "computer", tabId=tab, action="scroll", coordinate=[100, 100],
@@ -660,6 +663,9 @@ def run_stop_checks(mcp, m, base, r):
     time.sleep(0.5)
     res, text, _ = mcp.call("computer", tabId=tab, action="scroll", coordinate=[100, 100], scroll_direction="down")
     r.check("after Let Claude continue, Claude can act again", not res.get("isError"), text)
+    _, text, _ = mcp.call("tabs_context")
+    r.check("after Let Claude continue, tabs_context no longer marks the tab", f"tabId {tab}" in text
+            and "stopped by the user" not in text, text)
     shown = page_js(m, page, INDICATORS_JS) or {}
     r.check("the page still has just one indicator", shown.get("count") == 1, shown)
     _, text, _ = mcp.call("tabs_close", tabId=tab)
@@ -687,6 +693,8 @@ def run_restart_checks(mcp, m, base, r, quit_and_relaunch):
     other = re.search(r"tabId (\d+)[^\n]*e2e_page\.html\?restart-other", text)
     if not r.check("after a browser restart, the tabs in Claude's group are Claude's again", stop and other, text):
         return m
+    r.check("after a browser restart, tabs_context marks only the stopped tab",
+            "stopped by the user" in stop.group(0) and "stopped by the user" not in other.group(0), text)
     stop, other = int(stop.group(1)), int(other.group(1))
     res, text, _ = mcp.call("computer", tabId=stop, action="scroll", coordinate=[100, 100], scroll_direction="down")
     r.check("after a browser restart, the stopped tab is still stopped", res.get("isError") and "pressed Stop" in text,

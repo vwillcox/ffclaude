@@ -315,6 +315,7 @@ function describeTab(t) {
   const flags = [];
   if (t.active) flags.push('active');
   if (t.status === 'loading') flags.push('loading');
+  if (state.stoppedTabs.has(t.id)) flags.push('stopped by the user');
   return `- tabId ${t.id}${flags.length ? ` (${flags.join(', ')})` : ''}: title ${quoteText(t.title || '(untitled)')}, URL ${quoteText(t.url, 2000)}`;
 }
 
@@ -1018,7 +1019,10 @@ const HANDLERS = {
     const where = grouped
       ? `\n(Your tabs are in the "${GROUP_STYLE[ctx.origin].title}" tab group in the user's tab bar. The user can drag a tab into that group to share it with you, or out of it to take it back.)`
       : '';
-    return textResult(`${created}Tabs you can control:\n${tabs.map((t) => describeTab(t)).join('\n')}${where}`);
+    const stopped = tabs.some((t) => state.stoppedTabs.has(t.id))
+      ? '\nThe user pressed Stop in the tabs marked "stopped by the user": don\'t act in them unless the user asks you to. They can let you continue from the tab\'s right-click menu.'
+      : '';
+    return textResult(`${created}Tabs you can control:\n${tabs.map((t) => describeTab(t)).join('\n')}${stopped}${where}`);
   },
 
   async tabs_create(a, ctx) {
