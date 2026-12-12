@@ -172,6 +172,10 @@ def find_browser(explicit):
                   shutil.which("firefox-developer-edition"), shutil.which("firefox-nightly"), shutil.which("firefox"),
                   "/Applications/Firefox Developer Edition.app/Contents/MacOS/firefox",
                   "/Applications/Firefox Nightly.app/Contents/MacOS/firefox"]
+    if WINDOWS:  # the browsers that can load an unsigned add-on, where their installers put them
+        bases = [os.environ.get("ProgramFiles"), os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs")]
+        candidates += [os.path.join(b, app) for app in (r"Zen Browser\zen.exe", r"Firefox Developer Edition\firefox.exe",
+                                                        r"Firefox Nightly\firefox.exe") for b in bases if b]
     for c in candidates:
         if c and os.path.exists(c):
             return c

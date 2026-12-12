@@ -117,10 +117,16 @@ jobs:
       matrix:
         include:
           - name: Firefox
-            product: firefox-latest-ssl
+            url: https://download.mozilla.org/?product=firefox-latest-ssl&os=win64&lang=en-US
+            exe: firefox.exe
             args: --temporary-addon  # release Firefox refuses unsigned add-ons; load it like about:debugging
           - name: Firefox Developer Edition
-            product: firefox-devedition-latest-ssl
+            url: https://download.mozilla.org/?product=firefox-devedition-latest-ssl&os=win64&lang=en-US
+            exe: firefox.exe
+            args: ""
+          - name: Zen
+            url: https://github.com/zen-browser/desktop/releases/latest/download/zen.installer.exe
+            exe: zen.exe
             args: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -128,12 +134,13 @@ jobs:
         with:
           python-version: "3.13"
       - name: Download ${{ matrix.name }}
-        # The full installer is a 7-Zip archive: unpack it instead of installing (its core folder is the browser).
+        # The installers are 7-Zip archives: unpack one instead of installing it (the browser is in its core folder).
         run: |
-          Invoke-WebRequest -Uri "https://download.mozilla.org/?product=${{ matrix.product }}&os=win64&lang=en-US" -OutFile firefox-setup.exe
-          7z x firefox-setup.exe "-o$env:RUNNER_TEMP\ff" -y | Out-Null
-          $bin = Join-Path $env:RUNNER_TEMP "ff\core\firefox.exe"
+          Invoke-WebRequest -Uri "${{ matrix.url }}" -OutFile setup.exe
+          7z x setup.exe "-o$env:RUNNER_TEMP\browser" -y | Out-Null
+          $bin = (Get-ChildItem "$env:RUNNER_TEMP\browser" -Recurse -Filter "${{ matrix.exe }}" | Select-Object -First 1).FullName
+          if (-not $bin) { throw "${{ matrix.exe }} isn't in the unpacked installer" }
           (Get-Item $bin).VersionInfo.ProductVersion
-          "FF_BIN=$bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "BROWSER_BIN=$bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: e2e (registry host, .bat launcher, localhost TCP)
-        run: python tests/e2e.py --browser "$env:FF_BIN" ${{ matrix.args }}
+        run: python tests/e2e.py --browser "$env:BROWSER_BIN" ${{ matrix.args }}
