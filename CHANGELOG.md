@@ -7,6 +7,13 @@
 * Claude Code can now see which of its tabs you've stopped: `tabs_context` marks them **stopped by the user**, so
   Claude knows to leave them alone instead of finding out from a refused action.
 
+### Development
+
+* **Windows is tested in a real browser now.** The end-to-end suite (`tests/e2e.py`) runs on Windows, and CI runs it
+  there on every push and release in headless Zen, Firefox and Firefox Developer Edition. It goes through the same
+  registry entry, `.bat` launcher and localhost-TCP link that `install.py` sets up. The sidebar chat hasn't been
+  tried on Windows yet.
+
 ## 0.0.4 (2026-12-12)
 
 ### Highlights

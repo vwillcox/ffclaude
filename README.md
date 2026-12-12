@@ -28,8 +28,9 @@ and your Claude login, so it uses your Pro/Max plan rather than pay-per-token AP
 >   [latest release](https://github.com/vwillcox/ffclaude/releases/latest): it installs in **regular Firefox** as
 >   well as Zen and the other Firefox-based browsers, with no `about:config` change, and updates itself.
 > * Day-to-day use has been in **Zen on Linux**, and the sidebar has been used by hand in **Zen on macOS**. The automated end-to-end tests (every tool, in a real browser) also
->   pass in Zen on macOS, and on Linux in Firefox, Firefox Developer Edition, Nightly, ESR, LibreWolf, Floorp and
->   Waterfox. Windows passes the unit tests but hasn't been tried in a browser.
+>   pass in Zen on macOS, on Linux in Firefox, Firefox Developer Edition, Nightly, ESR, LibreWolf, Floorp and
+>   Waterfox, and on Windows (in CI) in Zen, Firefox and Firefox Developer Edition. Nobody has used it by hand on
+>   Windows yet.
 >
 > This is an independent project. Anthropic didn't make it and doesn't support it.
 
@@ -71,14 +72,14 @@ All four come from Zen 1.25 on Linux and show a real session (the sidebar chat u
 |---|---|
 | **Zen** (Linux) | ✅ Tested: Zen 1.25.1b (Firefox 161 base), Claude Code 2.1.337 |
 | **Zen** (macOS) | ✅ Tested: installed by hand in Zen 1.24.3b on macOS 27 (Apple silicon); the sidebar chat works and the end-to-end suite passes |
-| **Zen** (Windows) | 🟡 Should work; not tried yet |
+| **Zen** (Windows) | ✅ End-to-end suite passes in CI: Zen 1.26b. Not used by hand yet (see Windows below) |
 | **Firefox Developer Edition, Nightly, ESR** (Linux) | ✅ End-to-end suite passes: Developer Edition 162, Nightly 164, ESR 153.8 |
 | **LibreWolf, Floorp, Waterfox** (Linux) | ✅ End-to-end suite passes: LibreWolf 161.0.1, Floorp 12.21.4, Waterfox 153.9 |
-| **Firefox (regular release)** | ✅ End-to-end suite passes in Firefox 161. Install the [signed release](#3-install-the-add-on); it won't take an unsigned build of your own ([why](#builds-from-source-arent-signed)) |
+| **Firefox (regular release)** | ✅ End-to-end suite passes in Firefox 161 (Linux) and 162 (Windows). Install the [signed release](#3-install-the-add-on); it won't take an unsigned build of your own ([why](#builds-from-source-arent-signed)) |
 | **Flatpak / Snap browsers** | ⚠️ The sandbox gets in the way. See [Flatpak and Snap browsers](#flatpak-and-snap-browsers) |
 | **Linux** (any distribution) | ✅ Tested on Arch Linux; nothing is distribution-specific |
 | **macOS** | ✅ Installed and used by hand (Zen); end-to-end suite passes; installer and unit tests pass in CI |
-| **Windows 10/11** | 🟡 Installer and unit tests pass in CI; not tried with a real browser yet |
+| **Windows 10/11** | 🟡 End-to-end suite passes in CI in Zen 1.26b, Firefox 162 and Developer Edition 163 (GitHub's Windows Server runners), through the registry entry, `.bat` launcher and localhost-TCP link the installer sets up; installer and unit tests pass too. The sidebar chat and installing by hand haven't been tried yet |
 | **Chrome / Edge / Brave** | ❌ Not supported (use Anthropic's own Claude in Chrome) |
 
 You also need **Python 3.9+** (standard library only, nothing to `pip install`), **Claude Code** installed
@@ -315,7 +316,9 @@ every tool in a real browser, also pass in:
 
 * **Linux:** Firefox 161.0.1 (as a temporary add-on), Firefox Developer Edition 162, Nightly 164, ESR 153.8,
   LibreWolf 161.0.1, Floorp 12.21.4 and Waterfox 153.9;
-* **macOS 27** (Apple silicon): Zen 1.24.3b, where it has also been installed and used by hand.
+* **macOS 27** (Apple silicon): Zen 1.24.3b, where it has also been installed and used by hand;
+* **Windows** (GitHub's Windows Server runners): Zen 1.26b, Firefox 162 (as a temporary add-on) and Firefox
+  Developer Edition 163.
 
 The tests don't cover a browser's own look and feel (for example how it shows tab groups), so small differences are
 possible: [compatibility reports](https://github.com/vwillcox/ffclaude/issues/new?template=compatibility_report.yml)
@@ -331,7 +334,11 @@ are very welcome. Zen behaviour that ffclaude already allows for:
 The installer, the native host and the MCP server are written for all three systems, and the automated tests
 (`tests/test_portable.py`, plus the installer) run on Linux, macOS and Windows in CI. On macOS the full end-to-end
 suite also passes in a real (headless) Zen, over both link types, and ffclaude has been installed and used by
-hand in Zen on macOS. Nobody has driven a browser on Windows yet. Specific things to know:
+hand in Zen on macOS. On Windows the end-to-end suite passes in CI in headless Zen, Firefox and Firefox Developer
+Edition, through the same registry entry, `.bat` launcher and localhost-TCP link the installer sets up. Not tried
+there yet: the sidebar chat (it starts `claude.exe` with your login, which CI can't do) and installing by hand. If
+you use Windows, a [compatibility report](https://github.com/vwillcox/ffclaude/issues/new?template=compatibility_report.yml)
+would help. Specific things to know:
 
 * **Windows:** Claude Code's native build (`claude.exe`) is preferred. npm's `claude.cmd` is handled by running the
   Node script it wraps, because cmd.exe mangles the arguments the sidebar needs. Windows has no gentle "interrupt"
@@ -450,7 +457,7 @@ tools/screenshots.py  regenerates docs/screenshots from a headless Zen
 ```bash
 python3 -m unittest tests/test_portable.py   # host + MCP server round trip, every transport (Linux, macOS, Windows)
 python3 -m unittest tests/test_bridge.py     # bridge, MCP server and chat runner in depth (Linux, macOS)
-python3 tests/e2e.py                         # real headless Zen + add-on + bridge, through MCP (~1 min; Linux, macOS)
+python3 tests/e2e.py                         # real headless Zen + add-on + bridge, through MCP (~1 min; any OS)
 python3 tests/e2e.py --transport tcp         # the same over the Windows-style TCP link
 python3 tests/e2e.py --browser /path/to/librewolf   # any other Firefox-based browser
 python3 tests/e2e.py --browser /path/to/firefox --temporary-addon  # regular Firefox (loads it like about:debugging)
@@ -460,11 +467,13 @@ python3 tools/screenshots.py                 # refresh the README screenshots (o
 
 The end-to-end test and the screenshot script use a throwaway profile and runtime folder, so they don't touch your
 browser. (On macOS, where the browser ignores `$HOME`, the end-to-end test briefly registers a uniquely named native
-host, `ffclaude_e2e_<pid>`, in `~/Library/Application Support/Mozilla` and removes it afterwards.)
+host, `ffclaude_e2e_<pid>`, in `~/Library/Application Support/Mozilla` and removes it afterwards. On Windows it does
+the same under `HKEY_CURRENT_USER\Software\Mozilla\NativeMessagingHosts`.)
 `python3 install.py --package-only` just builds `dist/ffclaude.xpi` without installing anything.
 
 GitHub Actions runs the unit tests on Linux, macOS and Windows (Python 3.9 and 3.13), and runs the end-to-end test
-on Linux against the latest Zen, Firefox, Firefox ESR and Firefox Developer Edition.
+on Linux against the latest Zen, Firefox, Firefox ESR and Firefox Developer Edition, and on Windows against the
+latest Zen, Firefox and Firefox Developer Edition.
 
 Releases (version bumps, Mozilla signing, GitHub releases) are automated: see [docs/RELEASING.md](docs/RELEASING.md).
 
