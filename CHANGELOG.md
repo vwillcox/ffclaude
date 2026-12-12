@@ -13,6 +13,8 @@
   there on every push and release in headless Zen, Firefox and Firefox Developer Edition. It goes through the same
   registry entry, `.bat` launcher and localhost-TCP link that `install.py` sets up. The sidebar chat hasn't been
   tried on Windows yet.
+* Release workflow: Mozilla's `web-ext` (linting and signing) updated from 8.10.0 to 10.9.0. The linter's verdict is
+  unchanged: no errors, warnings or notices.
 
 ## 0.0.4 (2026-12-12)
 
