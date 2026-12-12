@@ -13,10 +13,11 @@ Claude Code configuration are not touched.
     python3 tests/e2e.py --browser ~/firefox/firefox --temporary-addon
                                          # regular Firefox: load the unsigned add-on like about:debugging does
 
-Runs on Linux and macOS. On macOS the browser ignores $HOME, so the test briefly registers a uniquely named
-native host (ffclaude_e2e_<pid>) in ~/Library/Application Support/Mozilla and removes it afterwards. On Windows
-the native host is registered in the registry, which this throwaway setup doesn't touch: use
-tests/test_portable.py there.
+Runs on Linux, macOS and Windows. On macOS the browser ignores $HOME, so the test briefly registers a uniquely
+named native host (ffclaude_e2e_<pid>) in ~/Library/Application Support/Mozilla and removes it afterwards. On
+Windows it does the same in the registry (HKEY_CURRENT_USER\\Software\\Mozilla\\NativeMessagingHosts), with the
+.bat launcher install.py writes, and points %LOCALAPPDATA% and %APPDATA% at the temp folder for the bridge (the
+browser finds its own folders without them). There the bridge always uses localhost TCP.
 """
 import argparse
 import base64
@@ -45,6 +46,8 @@ EXT_DIR = os.path.join(ROOT, "extension")
 EXT_ID = "ffclaude@ffclaude.local"
 HOST_NAME = "ffclaude_bridge"
 MACOS = sys.platform == "darwin"
+WINDOWS = os.name == "nt"
+WINDOWS_REG_KEY = r"Software\Mozilla\NativeMessagingHosts"
 
 PREFS = {
     "xpinstall.signatures.required": False,
@@ -211,13 +214,30 @@ def install_native_manifest(home, tmp, host_name=HOST_NAME):
 
     On Linux the browser looks under $HOME, so a throwaway home keeps the test private. On macOS the browser
     ignores $HOME and reads the real ~/Library/Application Support/Mozilla, so there the test registers a
-    uniquely named host instead (see build_profile) and never touches a real ffclaude_bridge registration."""
-    launcher = os.path.join(tmp, "ffclaude-host")
-    with open(launcher, "w") as f:
-        f.write(f'#!/bin/sh\nexec "{sys.executable}" "{BRIDGE}" "$@"\n')
-    os.chmod(launcher, 0o755)
+    uniquely named host instead (see build_profile) and never touches a real ffclaude_bridge registration. On
+    Windows the browser reads the registry, which is the real user's too: the same, with a registry value."""
+    if WINDOWS:
+        # The launcher install.py writes on Windows (the browser starts it through cmd.exe).
+        launcher = os.path.join(tmp, "ffclaude-host.bat")
+        esc = lambda p: p.replace("%", "%%")  # noqa: E731
+        with open(launcher, "w", newline="") as f:
+            f.write('@echo off\r\n"%s" -u "%s" %%*\r\n' % (esc(sys.executable), esc(BRIDGE)))
+    else:
+        launcher = os.path.join(tmp, "ffclaude-host")
+        with open(launcher, "w") as f:
+            f.write(f'#!/bin/sh\nexec "{sys.executable}" "{BRIDGE}" "$@"\n')
+        os.chmod(launcher, 0o755)
     manifest = {"name": host_name, "description": "ffclaude e2e", "path": launcher, "type": "stdio",
                 "allowed_extensions": [EXT_ID]}
+    if WINDOWS:
+        import winreg
+        path = os.path.join(tmp, host_name + ".json")
+        with open(path, "w") as f:
+            json.dump(manifest, f)
+        key = WINDOWS_REG_KEY + "\\" + host_name
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key) as k:
+            winreg.SetValueEx(k, "", 0, winreg.REG_SZ, path)
+        return [("registry", key)]
     if MACOS:
         dirs = [os.path.join(os.path.expanduser("~"), "Library", "Application Support", "Mozilla", "NativeMessagingHosts")]
     else:
@@ -243,7 +263,11 @@ def install_native_manifest(home, tmp, host_name=HOST_NAME):
 def remove_outside(paths):
     for p in paths:
         try:
-            os.remove(p) if os.path.isfile(p) else os.rmdir(p)
+            if isinstance(p, tuple):  # ("registry", key under HKEY_CURRENT_USER)
+                import winreg
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, p[1])
+            else:
+                os.remove(p) if os.path.isfile(p) else os.rmdir(p)
         except OSError:
             pass
 
@@ -255,11 +279,36 @@ def _quiet(cmd):
         return None
 
 
+def browser_alive(proc, profile):
+    """Whether the test browser still runs. On macOS Zen/Firefox relaunch themselves at startup into a new process,
+    so look for the throwaway profile too. On Windows the browser holds the profile's parent.lock open, and Windows
+    deletes it as the browser exits (however it exits)."""
+    if proc.poll() is None:
+        return True
+    if WINDOWS:
+        return os.path.exists(os.path.join(profile, "parent.lock"))
+    return _quiet(["pgrep", "-f", profile]) == 0
+
+
+def launch_options():
+    """The browser in a process group of its own, so it can be stopped with everything it started."""
+    if WINDOWS:
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    return {"start_new_session": True}
+
+
 def stop_browser(proc, profile):
     """Stops the test browser. On macOS Zen/Firefox relaunch themselves at startup into a new process outside
     our process group, so also stop whatever runs with this throwaway profile."""
     def alive():
-        return proc.poll() is None or _quiet(["pgrep", "-f", profile]) == 0
+        return browser_alive(proc, profile)
+    if WINDOWS:
+        # Started with -wait-for-browser, firefox.exe stays the parent of the real browser process: end the tree.
+        _quiet(["taskkill", "/T", "/F", "/PID", str(proc.pid)])
+        deadline = time.time() + 20
+        while time.time() < deadline and alive():
+            time.sleep(0.2)
+        return
     for sig, name in ((signal.SIGTERM, "TERM"), (signal.SIGKILL, "KILL")):
         try:
             os.killpg(proc.pid, sig)
@@ -273,8 +322,8 @@ def stop_browser(proc, profile):
             return
 
 
-def wait_for_socket(runtime, timeout=90):
-    d = os.path.join(runtime, "ffclaude")
+def wait_for_socket(d, timeout=90):
+    """Waits for a native host to publish an endpoint in d (the bridge's socket_dir) that accepts connections."""
     deadline = time.time() + timeout
     while time.time() < deadline:
         if os.path.isdir(d):
@@ -474,13 +523,14 @@ def run_tool_checks(mcp, base, tmp, r, addon_version=BRIDGE_VERSION):
 
     print("\n== File upload")
     upload = os.path.join(tmp, "upload-test.txt")
-    with open(upload, "w") as f:
-        f.write("hello upload\n" * 100)
+    with open(upload, "wb") as f:  # binary: 1300 bytes on Windows too (no \r\n)
+        f.write(b"hello upload\n" * 100)
     upload_ref = ref_for(outline, r'file "Attachment"')
     _, text, _ = mcp.call("file_upload", tabId=tab, ref=upload_ref, paths=[upload])
     out = js(mcp, tab, "document.getElementById('out-file').textContent")
     r.check("file_upload attaches a local file", "upload-test.txt" in out and "1300 bytes" in out, (text, out))
-    res, text, _ = mcp.call("file_upload", tabId=tab, ref=upload_ref, paths=["/etc/passwd"])
+    outside = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "win.ini") if WINDOWS else "/etc/passwd"
+    res, text, _ = mcp.call("file_upload", tabId=tab, ref=upload_ref, paths=[outside])
     r.check("file_upload refuses paths outside the allowed folders", res.get("isError"), text)
 
     print("\n== Navigation")
@@ -714,13 +764,13 @@ def run_restart_checks(mcp, m, base, r, quit_and_relaunch):
 
 
 def wait_gone(proc, profile, timeout=60):
-    """Waits for the browser to quit (on macOS it relaunches itself at startup, so also look for the profile)."""
+    """Waits for the browser to quit (see browser_alive)."""
     deadline = time.time() + timeout
-    while time.time() < deadline and (proc.poll() is None or _quiet(["pgrep", "-f", profile]) == 0):
+    while time.time() < deadline and browser_alive(proc, profile):
         time.sleep(0.2)
 
 
-def run_claude_check(base, runtime, r):
+def run_claude_check(base, bridge_env, r):
     print("\n== Real Claude Code (your login, Haiku) driving the browser")
     # Find claude the way the sidebar does: claude_path from ffclaude's config, then PATH, then the usual install
     # folders. (~/.local/bin, where Claude Code installs itself, often isn't on PATH, e.g. in macOS Terminal.)
@@ -733,7 +783,7 @@ def run_claude_check(base, runtime, r):
         return
     print(f"       using {claude}")
     mcp_config = {"mcpServers": {"browser": {"type": "stdio", "command": sys.executable, "args": [BRIDGE, "mcp"],
-                                             "env": {"XDG_RUNTIME_DIR": runtime}}}}
+                                             "env": bridge_env}}}
     prompt = (f"Use the browser tools. Open {base}/e2e_page.html in a new tab, click the 'Increment counter' button "
               "exactly twice, then read the page and reply with one line: the main heading text and the counter value shown "
               "on the page, formatted as 'HEADING | COUNT'. Close the tab when done.")
@@ -771,6 +821,8 @@ def main():
     ap.add_argument("--addon-version", default=BRIDGE_VERSION,
                     help="package the add-on as this version, to check the advice when it and the bridge differ")
     args = ap.parse_args()
+    if WINDOWS:  # results quote page text; the Windows console's code page can't print all of it
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
     browser = find_browser(args.browser)
     tmp = tempfile.mkdtemp(prefix="ffclaude-e2e-")
@@ -778,7 +830,18 @@ def main():
     runtime = os.path.join(tmp, "run")
     os.makedirs(home)
     os.makedirs(runtime, mode=0o700)
-    host_name = f"ffclaude_e2e_{os.getpid()}" if MACOS else HOST_NAME
+    host_name = f"ffclaude_e2e_{os.getpid()}" if MACOS or WINDOWS else HOST_NAME
+    # Where the bridge keeps its files. On Windows it follows %LOCALAPPDATA% and %APPDATA%, not HOME and XDG_*.
+    isolate = {}
+    if WINDOWS:
+        isolate = {"LOCALAPPDATA": os.path.join(tmp, "localappdata"), "APPDATA": os.path.join(tmp, "appdata")}
+        for d in isolate.values():
+            os.makedirs(d)
+        endpoints = os.path.join(isolate["LOCALAPPDATA"], "ffclaude", "run")
+        bridge_log = os.path.join(isolate["LOCALAPPDATA"], "ffclaude", "cache", "bridge.log")
+    else:
+        endpoints = os.path.join(runtime, "ffclaude")
+        bridge_log = os.path.join(home, ".cache", "ffclaude", "bridge.log")
     xpi = os.path.join(tmp, "ffclaude-test.xpi") if args.temporary_addon else None
     profile = build_profile(tmp, host_name, xpi, args.addon_version if args.addon_version != BRIDGE_VERSION else None)
     # Marionette drives the browser's own UI (the tab menu) and restarts the add-on; it also loads a temporary add-on.
@@ -791,13 +854,16 @@ def main():
 
     env = dict(os.environ, HOME=home, XDG_RUNTIME_DIR=runtime, XDG_CONFIG_HOME=os.path.join(home, ".config"),
                XDG_CACHE_HOME=os.path.join(home, ".cache"), MOZ_HEADLESS="1", MOZ_HEADLESS_WIDTH="1280",
-               MOZ_HEADLESS_HEIGHT="900", MOZ_REMOTE_ALLOW_SYSTEM_ACCESS="1")
+               MOZ_HEADLESS_HEIGHT="900", MOZ_REMOTE_ALLOW_SYSTEM_ACCESS="1", **isolate)
     if args.transport == "tcp":
         env["FFCLAUDE_TRANSPORT"] = "tcp"
+    # On Windows firefox.exe hands over to a new browser process and exits, unless told to wait for it.
+    wait_flag = ["-wait-for-browser"] if WINDOWS else []
+    browser_log = open(os.path.join(tmp, "browser.log"), "a")
     def launch(*urls):
-        return subprocess.Popen([browser, "--headless", "--no-remote", "--marionette", "--profile", profile, *urls],
-                                env=env, stdout=subprocess.DEVNULL, stderr=open(os.path.join(tmp, "browser.log"), "a"),
-                                start_new_session=True)
+        return subprocess.Popen([browser, "--headless", "--no-remote", "--marionette", *wait_flag,
+                                 "--profile", profile, *urls],
+                                env=env, stdout=subprocess.DEVNULL, stderr=browser_log, **launch_options())
 
     def quit_and_relaunch(m):
         nonlocal zen
@@ -817,12 +883,12 @@ def main():
         marionette = Marionette(mport)
         if args.temporary_addon:
             r.check("the add-on loads as a temporary add-on", marionette.install_addon(xpi) == EXT_ID)
-        sock = wait_for_socket(runtime)
+        sock = wait_for_socket(endpoints)
         if not r.check("browser started the extension and its native host", sock is not None,
-                       f"no socket in {runtime}/ffclaude; see {tmp}/browser.log and {home}/.cache/ffclaude/bridge.log"):
+                       f"no endpoint in {endpoints}; see {tmp}/browser.log and {bridge_log}"):
             return 1
         mcp_env = dict(os.environ, XDG_RUNTIME_DIR=runtime, XDG_CACHE_HOME=os.path.join(home, ".cache"),
-                       FFCLAUDE_UPLOAD_ROOTS=tmp, FFCLAUDE_TEST_CWD=tmp)
+                       FFCLAUDE_UPLOAD_ROOTS=tmp, FFCLAUDE_TEST_CWD=tmp, **isolate)
         mcp_env.pop("FFCLAUDE_SCOPE", None)
         if args.transport == "tcp":
             mcp_env["FFCLAUDE_TRANSPORT"] = "tcp"
@@ -833,11 +899,12 @@ def main():
         if not args.temporary_addon:  # a temporary add-on is gone after a browser restart
             marionette = run_restart_checks(mcp, marionette, base, r, quit_and_relaunch)
         if args.with_claude:
-            run_claude_check(base, runtime, r)
+            run_claude_check(base, {"XDG_RUNTIME_DIR": runtime, **isolate}, r)
     finally:
         if mcp:
             mcp.close()
         stop_browser(zen, profile)
+        browser_log.close()
         remove_outside(outside)
         srv.shutdown()
         if args.keep:

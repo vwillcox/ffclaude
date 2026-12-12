@@ -108,3 +108,32 @@ jobs:
           grep -m1 '^Version=' "$RUNNER_TEMP/ff/firefox/application.ini"
       - name: e2e
         run: python tests/e2e.py --browser "$FF_BIN" ${{ matrix.args }}
+
+  e2e-windows:
+    name: end-to-end · headless ${{ matrix.name }} (Windows)
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Firefox
+            product: firefox-latest-ssl
+            args: --temporary-addon  # release Firefox refuses unsigned add-ons; load it like about:debugging
+          - name: Firefox Developer Edition
+            product: firefox-devedition-latest-ssl
+            args: ""
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Download ${{ matrix.name }}
+        # The full installer is a 7-Zip archive: unpack it instead of installing (its core folder is the browser).
+        run: |
+          Invoke-WebRequest -Uri "https://download.mozilla.org/?product=${{ matrix.product }}&os=win64&lang=en-US" -OutFile firefox-setup.exe
+          7z x firefox-setup.exe "-o$env:RUNNER_TEMP\ff" -y | Out-Null
+          $bin = Join-Path $env:RUNNER_TEMP "ff\core\firefox.exe"
+          (Get-Item $bin).VersionInfo.ProductVersion
+          "FF_BIN=$bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: e2e (registry host, .bat launcher, localhost TCP)
+        run: python tests/e2e.py --browser "$env:FF_BIN" ${{ matrix.args }}
