@@ -67,8 +67,12 @@ compromised tool could do:
   no npm code and never sees the keys. They pass the signed file between them as a workflow artifact.
 * **Third-party code is pinned.** GitHub's actions are pinned by commit SHA (the version is in the comment next to
   each), and web-ext by exact version (`WEB_EXT` at the top of `release.yml`). To update one, change the pin on
-  purpose and do a dry run first. web-ext's own dependencies still come from npm's version ranges; a lockfile would
-  pin those too.
+  purpose and do a dry run first. Dependabot ([`.github/dependabot.yml`](../.github/dependabot.yml)) proposes action
+  updates at most once a month, in one pull request, for releases at least 7 days old; the tests run on it and
+  nothing changes until you merge it. web-ext isn't covered: check its
+  [releases](https://github.com/mozilla/web-ext/releases) now and then, prefer one that's been out a week or more,
+  and do a dry run before merging the change. web-ext's own dependencies still come from npm's version ranges; a
+  lockfile would pin those too.
 * **The publish job refuses unsigned files.**
 
 Two optional settings on GitHub make it stronger. Only the repository owner can change them:

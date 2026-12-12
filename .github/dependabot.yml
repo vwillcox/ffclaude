@@ -1,0 +1,17 @@
+# Dependabot proposes updates to the GitHub Actions pinned in .github/workflows (by commit SHA, with the version in
+# a comment). It opens one pull request a month at most, for releases at least 7 days old; the tests run on it, and
+# a person merges it. It never sees the signing keys: they live in the `release` environment, which only v* tags
+# can use. web-ext (WEB_EXT in release.yml) isn't covered: update it by hand, after a dry run (docs/RELEASING.md).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "GitHub Actions"

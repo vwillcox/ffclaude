@@ -15,6 +15,8 @@
   tried on Windows yet.
 * Release workflow: Mozilla's `web-ext` (linting and signing) updated from 8.10.0 to 10.9.0. The linter's verdict is
   unchanged: no errors, warnings or notices.
+* Dependabot proposes updates to the pinned GitHub Actions, at most once a month and only for releases at least a
+  week old.
 
 ## 0.0.4 (2026-12-12)
 
